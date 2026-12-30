@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Added
+- Native Markdown renderer for READMEs, issue/PR bodies and release notes: headings with dividers, emphasis, strikethrough, inline code, fenced code blocks with language labels, ordered/unordered/nested/task lists, blockquotes, GFM tables with alignment, horizontal rules, HTTPS images (badge-aware sizing, tappable when linked) and clickable links (http/https/mailto only).
+- Markdown parser unit tests covering inline formatting, code blocks, lists, tables, quotes, image badges, HTML/front-matter handling, reference links, unsafe scheme rejection and truncation.
+
+### Changed
+- Markdown preview safety: HTML tags/comments are stripped, scripts/unsafe schemes are never linked, images load directly over HTTPS.
+
 ## [0.1.0] - 2026-12-31
 
 Developer preview — first public source drop.

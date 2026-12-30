@@ -12,13 +12,13 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.1.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.1.1. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
 - Discover popular repositories and search with GitHub query syntax; sort by stars, forks or updates; paginate results.
 - Browse personal repositories, starred repositories and unread notification threads after signing in.
-- Repository overview, README preview, default-branch directory browsing and small UTF-8 source files; searchable Issue/PR lists with open/closed filters; release history.
+- Repository overview with native Markdown rendering — headings, emphasis, lists, task lists, tables, blockquotes, code blocks, links and images — plus default-branch directory browsing and small UTF-8 source files; searchable Issue/PR lists with open/closed filters; release history.
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
 - Sign in with a personal access token stored locally with Android Keystore AES/GCM; explicit star/unstar operations verified against the server.
 - Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics.
@@ -50,11 +50,11 @@ The APK is written to `app/build/outputs/apk/debug/`. GitHub Actions runs the sa
 
 Public discovery and browsing work without a token. For account features, create a limited, expiring token in GitHub settings and enter it on the device. Repository permissions should match the private content you need; starring requires the corresponding user permission. The notifications endpoint requires a classic PAT with notification access — fine-grained PATs do not support it. See the [official GitHub permission guide](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) and [notification docs](https://docs.github.com/en/rest/activity/notifications). Never submit tokens in GitHub issues or chat.
 
-The token goes directly to the GitHub REST API, is not logged, and is encrypted at rest with the Android Keystore. Signing out deletes local credential material and clears loaded account content. Public avatar images may be loaded from GitHub's avatar CDN. All file/README previews are native text; no remote HTML or JavaScript runs. Binary files and text files over 256 KiB are not displayed inline.
+The token goes directly to the GitHub REST API, is not logged, and is encrypted at rest with the Android Keystore. Signing out deletes local credential material and clears loaded account content. Public avatar images may be loaded from GitHub's avatar CDN. README, issue, PR and release bodies are rendered natively as formatted text; no remote HTML or JavaScript runs. Images referenced by Markdown are loaded over HTTPS directly from their source URLs, and Markdown/HTML links only honour http(s) and mailto schemes. Binary files and text files over 256 KiB are not displayed inline.
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, account switching with Room caching, richer Markdown rendering and physical-device acceptance.
+See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, account switching with Room caching, code syntax highlighting and physical-device acceptance.
 
 ## Contributing
 

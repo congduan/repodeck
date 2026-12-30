@@ -1,0 +1,135 @@
+package com.congduan.repodeck.ui.markdown
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MarkdownParserTest {
+
+    private fun parse(md: String) = MarkdownParser.parse(md)
+
+    private fun texts(inline: List<MdInline>): List<MdInline.Text> = inline.filterIsInstance<MdInline.Text>()
+
+    @Test
+    fun headingsAndInlineFormatting() {
+        val blocks = parse("## Hello **bold** _italic_ `code` ~~gone~~ [docs](https://example.com)").blocks
+        val heading = blocks.single() as MdBlock.Heading
+        assertEquals(2, heading.level)
+        assertTrue(texts(heading.inline).any { it.text == "bold" && it.bold })
+        assertTrue(texts(heading.inline).any { it.text == "italic" && it.italic })
+        assertTrue(texts(heading.inline).any { it.text == "code" && it.code })
+        assertTrue(texts(heading.inline).any { it.text == "gone" && it.strike })
+        assertTrue(texts(heading.inline).any { it.text == "docs" && it.url == "https://example.com" })
+    }
+
+    @Test
+    fun fencedCodeKeepsRawContentAndLanguage() {
+        val md = "```kotlin\nval a = 1 // # not a heading\n**not bold**\n```"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("kotlin", code.language)
+        assertEquals("val a = 1 // # not a heading\n**not bold**", code.code)
+    }
+
+    @Test
+    fun listsSupportNestingTasksAndOrdering() {
+        val md = "- a\n  - b\n- [x] done\n- [ ] todo\n1. one\n2. two"
+        val list = parse(md).blocks.single() as MdBlock.ListBlock
+        assertEquals(6, list.items.size)
+        assertEquals(listOf(0, 1, 0, 0, 0, 0), list.items.map { it.depth })
+        assertNull(list.items[0].checked)
+        assertEquals(true, list.items[2].checked)
+        assertEquals(false, list.items[3].checked)
+        assertTrue(list.items[4].ordered)
+        assertEquals(1, list.items[4].number)
+        assertEquals(2, list.items[5].number)
+        assertEquals("b", plainInline(list.items[1].inline))
+    }
+
+    @Test
+    fun imageBlocksAndLinkedBadges() {
+        val md = "![logo](https://example.com/logo.png)\n\n[![badge](https://example.com/b.svg)](https://example.com/repo)"
+        val blocks = parse(md).blocks
+        val first = blocks[0] as MdBlock.Images
+        assertEquals(MdImage("logo", "https://example.com/logo.png", null), first.images.single())
+        val second = blocks[1] as MdBlock.Images
+        assertEquals(
+            MdImage("badge", "https://example.com/b.svg", "https://example.com/repo"),
+            second.images.single(),
+        )
+    }
+
+    @Test
+    fun tablesParseHeadersRowsAndAlignment() {
+        val md = "| Name | Qty |\n|:---|---:|\n| foo | 1 |\n| bar | 2 |"
+        val table = parse(md).blocks.single() as MdBlock.Table
+        assertEquals(listOf("Name", "Qty"), table.headers.map { plainInline(it) })
+        assertEquals(2, table.rows.size)
+        assertEquals(listOf("foo", "1"), table.rows[0].map { plainInline(it) })
+        assertEquals(listOf("bar", "2"), table.rows[1].map { plainInline(it) })
+        assertEquals(listOf(MdAlign.Start, MdAlign.End), table.aligns)
+    }
+
+    @Test
+    fun quotesAreParsedRecursively() {
+        val md = "> quoted **text**\n> more"
+        val quote = parse(md).blocks.single() as MdBlock.Quote
+        val paragraph = quote.blocks.single() as MdBlock.Paragraph
+        assertEquals("quoted text more", plainInline(paragraph.inline))
+        assertTrue(texts(paragraph.inline).any { it.text.contains("text") && it.bold })
+    }
+
+    @Test
+    fun unsafeSchemesAreNotTurnedIntoLinks() {
+        val blocks = parse("[x](javascript:alert(1)) ![img](data:image/png;base64,AAA)").blocks
+        val inline = (blocks.single() as MdBlock.Paragraph).inline
+        assertTrue(texts(inline).all { it.url == null })
+        assertTrue(inline.none { it is MdInline.Image })
+    }
+
+    @Test
+    fun frontMatterCommentsAndHtmlAreHandled() {
+        val md = "---\ntitle: Demo\n---\n\n<!-- hidden -->\n# Title\n<details><summary>More</summary>\n\nBody\n</details>"
+        val blocks = parse(md).blocks
+        val heading = blocks.filterIsInstance<MdBlock.Heading>().single()
+        assertEquals(1, heading.level)
+        assertEquals("Title", plainInline(heading.inline))
+        val allText = blocks.joinToString(" ") { block ->
+            when (block) {
+                is MdBlock.Paragraph -> plainInline(block.inline)
+                is MdBlock.Heading -> plainInline(block.inline)
+                else -> ""
+            }
+        }
+        assertFalse(allText.contains("hidden"))
+        assertFalse(allText.contains("title: Demo"))
+        assertTrue(blocks.filterIsInstance<MdBlock.Paragraph>().any { p ->
+            texts(p.inline).any { it.text.contains("More") && it.bold }
+        })
+    }
+
+    @Test
+    fun autolinksAndHtmlAnchorsBecomeLinks() {
+        val md = "see <a href=\"https://example.com/a\">here</a> and https://example.com/b."
+        val paragraph = parse(md).blocks.single() as MdBlock.Paragraph
+        assertTrue(texts(paragraph.inline).any { it.text == "here" && it.url == "https://example.com/a" })
+        assertTrue(texts(paragraph.inline).any { it.text == "https://example.com/b" && it.url == "https://example.com/b" })
+    }
+
+    @Test
+    fun referenceLinksResolve() {
+        val md = "Read [the guide][g].\n\n[g]: https://example.com/guide"
+        val paragraph = parse(md).blocks.single() as MdBlock.Paragraph
+        assertTrue(texts(paragraph.inline).any { it.text == "the guide" && it.url == "https://example.com/guide" })
+    }
+
+    @Test
+    fun truncationFlagIsReported() {
+        val parsed = MarkdownParser.parse("x".repeat(100), maxChars = 50)
+        assertTrue(parsed.truncated)
+        assertEquals(50, plainInline((parsed.blocks.single() as MdBlock.Paragraph).inline).length)
+        assertNotNull(parsed.blocks)
+    }
+}

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.data.*
+import com.congduan.repodeck.ui.markdown.MarkdownCard
 import java.util.Locale
 
 private data class Nav(val destination: Destination, val title: String, val icon: ImageVector)
@@ -433,9 +434,9 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Use a personal access token", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("Read public repositories without signing in. For your private repos, stars and inbox, create a token with only the permissions you need.")
+                        Text("GitHub does not accept account passwords for app sign-in. Paste a personal access token instead — public browsing works without an account.")
                         OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true,
-                            label = { Text("Personal access token") }, visualTransformation = PasswordVisualTransformation(),
+                            label = { Text("Personal access token (not your password)") }, visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             modifier = Modifier.fillMaxWidth(), enabled = !s.authenticating)
                         Button(onClick = { val candidate = input; input = ""; vm.signIn(candidate) },
@@ -464,7 +465,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.1.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.1.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -680,34 +681,7 @@ private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewMo
 /** Deliberately native, safe reading surface. No HTML or JavaScript rendering. */
 @Composable
 private fun ReadingCard(markdown: String) {
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(17.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        SelectionContainer {
-            Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                val text = markdown.take(24_000)
-                var code = false
-                text.lines().take(350).forEach { line ->
-                    when {
-                        line.startsWith("```") -> code = !code
-                        code -> Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        line.startsWith("# ") -> Text(line.removePrefix("# "), style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold)
-                        line.startsWith("## ") -> Text(line.removePrefix("## "), style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold)
-                        line.startsWith("### ") -> Text(line.removePrefix("### "), style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold)
-                        line.startsWith("- ") -> Text("• " + line.removePrefix("- "), style = MaterialTheme.typography.bodyMedium)
-                        line.isBlank() -> Spacer(Modifier.height(2.dp))
-                        else -> Text(line, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (markdown.length > 24_000 || text.lines().size > 350)
-                    Text("Preview truncated. Open GitHub for the complete document.",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
+    MarkdownCard(source = markdown)
 }
 
 @Composable

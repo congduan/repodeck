@@ -7,7 +7,8 @@ The aim is a high-quality native GitHub client independent from the official app
 - [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks.
 - [ ] OAuth device authorization with a registered client ID, safe user code polling, expiry and revocation handling; no client secret in Android.
 - [ ] Account switching, Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
-- [ ] Proper Markdown rendering, code syntax highlighting, branch/tag selection, full issue/PR discussions and notification routing.
+- [x] Native Markdown rendering for README/issue/PR/release bodies (headings, lists, tables, code blocks, quotes, images, links).
+- [ ] Code syntax highlighting, branch/tag selection, full issue/PR discussions and notification routing.
 
 ## P1 · developer workflow
 - [ ] Pull request review, file-by-file diff, comments, checks / statuses, explicit approve or merge confirmations.
