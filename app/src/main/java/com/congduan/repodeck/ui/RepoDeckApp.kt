@@ -43,7 +43,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.data.*
+import com.congduan.repodeck.ui.markdown.CodeHighlighter
+import com.congduan.repodeck.ui.markdown.CodeToken
 import com.congduan.repodeck.ui.markdown.MarkdownCard
+import com.congduan.repodeck.ui.markdown.rememberCodeLine
 import java.util.Locale
 
 private data class Nav(val destination: Destination, val title: String, val icon: ImageVector)
@@ -663,7 +666,9 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                     if (d.file != null) {
                         if (d.loading) item { LoadingPanel() }
-                        else if (d.fileText != null) item { CodeCard(d.fileText) }
+                        else if (d.fileText != null) item {
+                            CodeCard(d.fileText, CodeHighlighter.languageForFileName(d.file?.name))
+                        }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
                         if (d.fileText != null && d.file?.sha != null && signedIn) item {
                             OutlinedButton(onClick = { fileEdit = true }, enabled = !d.writeBusy,
@@ -896,22 +901,32 @@ private fun sizeLabel(bytes: Long): String =
     if (bytes >= 1024) String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0) else "$bytes B"
 
 @Composable
-private fun CodeCard(content: String) {
-    val lines = content.lines()
+private fun CodeCard(content: String, language: String?) {
+    val lines = remember(content) { content.lines() }
+    val preview = remember(lines) { lines.take(1500).joinToString("\n") }
+    val tokensByLine = remember(preview, language) {
+        val tokens = CodeHighlighter.tokenize(preview, language)
+        CodeHighlighter.tokensByLine(preview, tokens)
+    }
     Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         SelectionContainer {
             Column(Modifier.fillMaxWidth().padding(12.dp).horizontalScroll(rememberScrollState())) {
                 lines.take(1500).forEachIndexed { i, line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text((i + 1).toString().padStart(4), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                        Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-                            softWrap = false)
-                    }
+                    CodeLineRow(i, line, tokensByLine, language)
                 }
                 if (lines.size > 1500) Text("Preview limited to 1500 lines.", style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+@Composable
+private fun CodeLineRow(lineIndex: Int, line: String, tokensByLine: List<List<CodeToken>>, language: String?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text((lineIndex + 1).toString().padStart(4), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        Text(rememberCodeLine(line, lineIndex, tokensByLine, language), fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodySmall, softWrap = false)
     }
 }
 

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Added
+- Native code syntax highlighting in Markdown fenced code blocks and in the repository file viewer, using the fence info string or the file extension to pick the language.
+- Light and dark token palettes for keywords, strings, numbers, comments, annotations, markup tags and attributes, keys, literals and function names.
+- Language support for Kotlin, Java, Python, JavaScript, TypeScript, JSON, YAML, HTML/XML/SVG, CSS/SCSS, SQL, Go, Rust, C/C++, C#, Swift, Dart, PHP, Ruby, Lua, Groovy/Gradle, Shell, Dockerfile and config formats; unknown languages render as plain monospace text.
+- Unit tests for tokenizer coverage, malformed input, token invariants, per-line splitting and file-name language detection.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

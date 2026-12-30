@@ -124,12 +124,13 @@ private fun BlockView(block: MdBlock) {
                     color = scheme.primary,
                 )
             }
+            val highlighted = rememberCodeText(block.code, block.language)
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Text(
-                    block.code,
+                    highlighted,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
+                    color = scheme.onSurface,
                     softWrap = false,
                 )
             }
