@@ -1,0 +1,767 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.congduan.repodeck.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.congduan.repodeck.data.*
+import java.util.Locale
+
+private data class Nav(val destination: Destination, val title: String, val icon: ImageVector)
+private val tabs = listOf(
+    Nav(Destination.Discover, "Discover", Icons.Outlined.Explore),
+    Nav(Destination.Repositories, "Repos", Icons.Outlined.FolderOpen),
+    Nav(Destination.Stars, "Stars", Icons.Outlined.StarBorder),
+    Nav(Destination.Inbox, "Inbox", Icons.Outlined.NotificationsNone),
+    Nav(Destination.Account, "Account", Icons.Outlined.PersonOutline),
+)
+
+@Composable
+fun RepoDeckApp(vm: DeckViewModel) {
+    val s by vm.state.collectAsStateWithLifecycle()
+    BackHandler(enabled = s.detail != null) { vm.back() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+        val wide = maxWidth >= 720.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    header = { BrandMark(Modifier.padding(vertical = 16.dp)) },
+                ) {
+                    tabs.forEach { tab ->
+                        NavigationRailItem(selected = s.destination == tab.destination,
+                            onClick = { vm.go(tab.destination) },
+                            icon = { Icon(tab.icon, null) }, label = { Text(tab.title) })
+                    }
+                }
+                VerticalDivider()
+            }
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    if (s.detail == null) HomeHeader(s, vm) else DetailHeader(s.detail!!, vm)
+                },
+                bottomBar = {
+                    if (!wide && s.detail == null) NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                    ) {
+                        tabs.forEach { tab -> NavigationBarItem(
+                            selected = s.destination == tab.destination,
+                            onClick = { vm.go(tab.destination) },
+                            icon = { Icon(tab.icon, null) }, label = { Text(tab.title) }) }
+                    }
+                }
+            ) { inner ->
+                Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.TopCenter) {
+                    val d = s.detail
+                    if (d != null) DetailScreen(d, s.account != null, vm,
+                        Modifier.widthIn(max = 1000.dp).fillMaxWidth())
+                    else HomeScreen(s, vm, Modifier.widthIn(max = 1000.dp).fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandMark(modifier: Modifier = Modifier) {
+    Surface(modifier.size(38.dp), shape = RoundedCornerShape(11.dp),
+        color = MaterialTheme.colorScheme.primaryContainer) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.DashboardCustomize, contentDescription = "RepoDeck",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeHeader(s: DeckState, vm: DeckViewModel) {
+    TopAppBar(
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            BrandMark()
+            Column {
+                Text("RepoDeck", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("GITHUB WORKSPACE", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } },
+        actions = {
+            if (s.destination != Destination.Account) IconButton(onClick = vm::refresh, enabled = !s.loading) {
+                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
+            }
+            IconButton(onClick = { vm.go(Destination.Account) }) { Avatar(s.account, 32) }
+        },
+    )
+}
+
+@Composable
+private fun DetailHeader(d: DetailState, vm: DeckViewModel) {
+    val context = LocalContext.current
+    TopAppBar(
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        navigationIcon = { IconButton(onClick = { vm.back() }) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+        } },
+        title = {
+            Column {
+                Text(d.repo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                Text(d.repo.owner.login, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        actions = {
+            IconButton(onClick = vm::refreshDetail, enabled = !d.loading) {
+                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh repository")
+            }
+            IconButton(onClick = { openGitHub(context, d.repo.htmlUrl) }) {
+                Icon(Icons.Outlined.OpenInNew, contentDescription = "Open repository on GitHub")
+            }
+        },
+    )
+}
+
+private fun openGitHub(context: android.content.Context, url: String?) {
+    if (url.isNullOrEmpty()) return
+    val parsed = Uri.parse(url)
+    if (parsed.scheme == "https" && parsed.host == "github.com") {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, parsed)) }
+    }
+}
+
+@Composable
+private fun Avatar(user: User?, size: Int) {
+    val url = user?.avatar?.let { raw ->
+        val uri = Uri.parse(raw)
+        raw.takeIf { uri.scheme == "https" && uri.host == "avatars.githubusercontent.com" }
+    }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center) {
+        if (url != null) AsyncImage(model = url, contentDescription = user?.login,
+            modifier = Modifier.fillMaxSize())
+        else Text(user?.login?.take(1)?.uppercase(Locale.ROOT) ?: "G",
+            color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
+    if (s.destination == Destination.Account) {
+        AccountScreen(s, vm, modifier)
+        return
+    }
+    val needsAccount = s.destination != Destination.Discover && s.account == null
+    LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp, 10.dp, 18.dp, 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            if (s.destination == Destination.Discover) {
+                DiscoverHero()
+                Spacer(Modifier.height(18.dp))
+                SearchArea(s, vm)
+            } else {
+                ScreenHeading(when (s.destination) {
+                    Destination.Repositories -> "Your repositories"
+                    Destination.Stars -> "Starred repositories"
+                    else -> "Notifications"
+                }, when (s.destination) {
+                    Destination.Repositories -> "Review your projects and collaborations."
+                    Destination.Stars -> "Your saved library of open source."
+                    else -> "Unread activity from your GitHub workspace."
+                })
+            }
+        }
+        if (needsAccount) item {
+            EmptyPanel("Make it yours", "Sign in to access your personal repositories, stars and notifications.",
+                Icons.Outlined.AccountCircle, "Sign in", { vm.go(Destination.Account) })
+        } else {
+            if (s.error != null) item { ErrorPanel(s.error, vm::refresh) }
+            if (s.loading && s.repos.isEmpty() && s.inbox.isEmpty()) item { LoadingPanel() }
+            if (s.destination == Destination.Inbox) {
+                items(s.inbox, key = { it.id }) { inbox -> InboxCard(inbox) { vm.openRepo(inbox.repository) } }
+                if (!s.loading && s.error == null && s.inbox.isEmpty()) item {
+                    EmptyPanel("You're caught up", "No unread notifications returned by GitHub.", Icons.Outlined.NotificationsNone)
+                }
+            } else {
+                items(s.repos, key = { it.id }) { repo -> RepoCard(repo) { vm.openRepo(repo) } }
+                if (!s.loading && s.error == null && s.repos.isEmpty()) item {
+                    EmptyPanel("No repositories", "Try a different search or refresh the list.", Icons.Outlined.FolderOpen)
+                }
+            }
+            if (s.hasNext || (s.loading && (s.repos.isNotEmpty() || s.inbox.isNotEmpty())))
+                item { MoreButton(s.loading, vm::loadMore) }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverHero() {
+
+    Surface(shape = RoundedCornerShape(26.dp), color = Color(0xFF153E34), contentColor = Color(0xFFE6FFF1)) {
+        Column(Modifier.fillMaxWidth().padding(23.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF74F4BB)))
+                Text("OPEN SOURCE WORKSPACE", style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB8F6D9), fontWeight = FontWeight.SemiBold)
+            }
+            Text("Build. Explore. Collaborate.", style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold)
+            Text("Discover real repositories, read source, follow issues and pull requests.", color = Color(0xFFC0E0CE),
+                style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Code, null, tint = Color(0xFFB8F6D9), modifier = Modifier.size(18.dp))
+                Text("Live GitHub API", style = MaterialTheme.typography.labelMedium, color = Color(0xFFB8F6D9))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchArea(s: DeckState, vm: DeckViewModel) {
+    var input by remember(s.query) { mutableStateOf(s.query) }
+    val focus = LocalFocusManager.current
+    OutlinedTextField(value = input, onValueChange = { input = it },
+        placeholder = { Text("Search repositories, language:rust…") },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        trailingIcon = {
+            IconButton(onClick = { focus.clearFocus(); vm.search(input) }) {
+                Icon(Icons.Outlined.ArrowForward, contentDescription = "Search")
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.search(input) }),
+        singleLine = true, shape = RoundedCornerShape(17.dp), modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = s.sort == "stars", onClick = { vm.changeSort("stars") }, label = { Text("Most stars") })
+        FilterChip(selected = s.sort == "updated", onClick = { vm.changeSort("updated") }, label = { Text("Recently updated") })
+        FilterChip(selected = s.sort == "forks", onClick = { vm.changeSort("forks") }, label = { Text("Most forks") })
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(if (s.query.isBlank()) "POPULAR REPOSITORIES" else "SEARCH RESULTS",
+        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ScreenHeading(title: String, description: String) {
+    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun RepoCard(repo: Repo, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(21.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Avatar(repo.owner, 44)
+                Column(Modifier.weight(1f)) {
+                    Text(repo.owner.login, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(repo.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (repo.isPrivate) BadgeTag("Private")
+                else Icon(Icons.Outlined.ChevronRight, "Open", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            repo.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                repo.language?.let { Language(it) }
+                Stat(Icons.Outlined.StarBorder, compact(repo.stars), "stars")
+                Stat(Icons.Outlined.CallSplit, compact(repo.forks), "forks")
+                if (repo.archived) BadgeTag("Archived")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Language(language: String) {
+    val color = when (language.lowercase()) {
+        "kotlin" -> Color(0xFF7F52FF)
+        "java" -> Color(0xFFB07219)
+        "rust" -> Color(0xFFDEA584)
+        "python" -> Color(0xFF3776AB)
+        "typescript" -> Color(0xFF3178C6)
+        "javascript" -> Color(0xFFF1E05A)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+        Text(language, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun compact(n: Int): String = when {
+    n >= 1_000_000 -> String.format(Locale.ROOT, "%.1fM", n / 1_000_000.0)
+    n >= 1000 -> String.format(Locale.ROOT, "%.1fk", n / 1000.0)
+    else -> n.toString()
+}
+
+@Composable
+private fun Stat(icon: ImageVector, value: String, description: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(17.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun BadgeTag(label: String) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+        Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    }
+}
+
+@Composable
+private fun InboxCard(item: InboxItem, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top) {
+            Icon(if (item.subject.type == "PullRequest") Icons.Outlined.CallSplit else Icons.Outlined.NotificationsNone,
+                contentDescription = item.subject.type, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.repository.fullName, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(item.subject.title, fontWeight = FontWeight.SemiBold)
+                Text("${item.reason} · ${item.updatedAt.take(10)}", style = MaterialTheme.typography.labelSmall)
+                Text("Open repository", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            if (item.unread) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        }
+    }
+}
+
+@Composable
+private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
+    var input by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var confirmSignOut by remember { mutableStateOf(false) }
+    val account = s.account
+    if (confirmSignOut) AlertDialog(
+        onDismissRequest = { confirmSignOut = false },
+        title = { Text("Sign out?") },
+        text = { Text("The locally saved token will be deleted. It is not revoked on GitHub.") },
+        confirmButton = { TextButton(onClick = { confirmSignOut = false; vm.signOut() }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } }
+    )
+    LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { ScreenHeading("Your workspace", "Connect your GitHub account securely.") }
+        if (account != null) {
+            item {
+                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Avatar(account, 66)
+                            Column(Modifier.weight(1f)) {
+                                Text(account.name ?: account.login, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text("@${account.login}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            BadgeTag("Connected")
+                        }
+                        account.bio?.let { Text(it) }
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                            ProfileMetric(account.publicRepos, "Public repos")
+                            ProfileMetric(account.followers, "Followers")
+                            ProfileMetric(account.following, "Following")
+                        }
+                    }
+                }
+            }
+            item { OutlinedButton(onClick = { openGitHub(context, "https://github.com/${account.login}") },
+                modifier = Modifier.fillMaxWidth()) { Text("View GitHub profile") } }
+            item { OutlinedButton(onClick = { confirmSignOut = true }, enabled = !s.authenticating,
+                modifier = Modifier.fillMaxWidth()) { Text("Sign out") } }
+        } else {
+            item {
+                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Use a personal access token", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Read public repositories without signing in. For your private repos, stars and inbox, create a token with only the permissions you need.")
+                        OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true,
+                            label = { Text("Personal access token") }, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(), enabled = !s.authenticating)
+                        Button(onClick = { val candidate = input; input = ""; vm.signIn(candidate) },
+                            modifier = Modifier.fillMaxWidth(), enabled = input.isNotBlank() && !s.authenticating) {
+                            if (s.authenticating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Connect")
+                        }
+                        TextButton(onClick = { openGitHub(context, "https://github.com/settings/tokens") }) {
+                            Text("Manage tokens on GitHub")
+                            Icon(Icons.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(16.dp))
+                        }
+                        s.authError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        }
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Column {
+                        Text("Private by design", fontWeight = FontWeight.Bold)
+                        Text("Tokens stay encrypted on your device. RepoDeck communicates directly with GitHub; no third-party backend or analytics.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        item { Text("RepoDeck · 0.1.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun ProfileMetric(n: Int, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(compact(n), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun EmptyPanel(title: String, message: String, icon: ImageVector,
+    action: String? = null, onAction: (() -> Unit)? = null) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium)
+            if (action != null && onAction != null) Button(onClick = onAction) { Text(action) }
+        }
+    }
+}
+
+@Composable
+private fun LoadingPanel() {
+    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
+        Text("Loading from GitHub…", modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+@Composable
+private fun ErrorPanel(message: String, retry: () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
+            TextButton(onClick = retry) { Text("Retry") }
+        }
+    }
+}
+
+@Composable
+private fun MoreButton(loading: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else Text("Load more")
+    }
+}
+
+@Composable
+private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, modifier: Modifier) {
+    val context = LocalContext.current
+    if (d.selectedWork != null || d.selectedRelease != null) {
+        val work = d.selectedWork
+        val release = d.selectedRelease
+        LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            item {
+                ScreenHeading(work?.title ?: release?.name ?: release?.tagName.orEmpty(),
+                    work?.let { "#${it.number} · ${it.state} · ${it.user?.login.orEmpty()}" }
+                        ?: release?.tagName.orEmpty())
+            }
+            item { OutlinedButton(onClick = { openGitHub(context, work?.htmlUrl ?: release?.htmlUrl) },
+                modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
+            item { ReadingCard(work?.body ?: release?.body ?: "No description provided.") }
+        }
+        return
+    }
+    Column(modifier.fillMaxHeight()) {
+        ScrollableTabRow(selectedTabIndex = d.tab.ordinal,
+            containerColor = MaterialTheme.colorScheme.background, edgePadding = 12.dp) {
+            DetailTab.entries.forEach { tab -> Tab(selected = d.tab == tab, onClick = { vm.selectDetailTab(tab) },
+                text = { Text(if (tab == DetailTab.Pulls) "PRs" else tab.name) }) }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (d.error != null) item { ErrorPanel(d.error, vm::refreshDetail) }
+            when (d.tab) {
+                DetailTab.Overview -> {
+                    item { RepositoryOverview(d, signedIn, vm) }
+                    item {
+                        Text("README", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
+                    else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
+                    else item { ReadingCard(d.readme ?: "No README is available for this repository.") }
+                }
+                DetailTab.Code -> {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.CallSplit, "Default branch", tint = MaterialTheme.colorScheme.primary)
+                            Text(d.repo.defaultBranch, fontWeight = FontWeight.SemiBold)
+                            if (d.path.isNotEmpty() || d.file != null) TextButton(onClick = { vm.back() }) { Text("Up") }
+                        }
+                        Text(d.file?.path ?: d.path.ifBlank { "/" }, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp))
+                    }
+                    if (d.file != null) {
+                        if (d.loading) item { LoadingPanel() }
+                        else if (d.fileText != null) item { CodeCard(d.fileText) }
+                        else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
+                        item {
+                            OutlinedButton(onClick = { openGitHub(context, d.file.htmlUrl) },
+                                modifier = Modifier.fillMaxWidth()) { Text("Open file on GitHub") }
+                        }
+                    } else {
+                        if (d.loading) item { LoadingPanel() }
+                        items(d.entries, key = { it.path }) { entry ->
+                            ContentRow(entry) {
+                                if (entry.type == "dir" || entry.type == "file" && entry.size <= GitHubApi.MAX_TEXT_BYTES)
+                                    vm.openEntry(entry)
+                                else openGitHub(context, entry.htmlUrl)
+                            }
+                        }
+                        if (!d.loading && d.error == null && d.entries.isEmpty()) item {
+                            EmptyPanel("Empty folder", "No files in this directory.", Icons.Outlined.FolderOpen)
+                        }
+                    }
+                }
+                DetailTab.Issues, DetailTab.Pulls -> {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("open", "closed", "all").forEach { filter ->
+                                FilterChip(selected = d.itemState == filter, onClick = { vm.selectWorkState(filter) },
+                                    label = { Text(filter.replaceFirstChar { it.uppercaseChar() }) })
+                            }
+                        }
+                    }
+                    if (d.loading && d.work.isEmpty()) item { LoadingPanel() }
+                    items(d.work, key = { it.id }) { value -> WorkCard(value, d.tab == DetailTab.Pulls) { vm.showWork(value) } }
+                    if (!d.loading && d.error == null && d.work.isEmpty()) item { EmptyPanel("Nothing here",
+                        "GitHub returned no matching items on this page.", Icons.Outlined.CheckCircle) }
+                    if (d.hasNext) item { MoreButton(d.loading, vm::loadMoreDetail) }
+                }
+                DetailTab.Releases -> {
+                    if (d.loading && d.releases.isEmpty()) item { LoadingPanel() }
+                    items(d.releases, key = { it.id }) { r ->
+                        Card(onClick = { vm.showRelease(r) },
+                            shape = RoundedCornerShape(17.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Icon(Icons.Outlined.NewReleases, null, tint = MaterialTheme.colorScheme.primary)
+                                    Text(r.name ?: r.tagName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    if (r.prerelease) BadgeTag("Pre-release")
+                                }
+                                Text("${r.tagName} · ${r.publishedAt?.take(10).orEmpty()}", style = MaterialTheme.typography.labelMedium)
+                                r.body?.takeIf(String::isNotBlank)?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+                    }
+                    if (!d.loading && d.error == null && d.releases.isEmpty()) item {
+                        EmptyPanel("No releases", "Published releases will appear here.", Icons.Outlined.NewReleases)
+                    }
+                    if (d.hasNext) item { MoreButton(d.loading, vm::loadMoreDetail) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewModel) {
+    val r = d.repo
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(25.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(21.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Avatar(r.owner, 56)
+                Column(Modifier.weight(1f)) {
+                    Text(r.owner.login, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(r.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
+                BadgeTag(if (r.isPrivate) "Private" else "Public")
+            }
+            r.description?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            r.language?.let { Language(it) }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                ProfileMetric(r.stars, "Stars")
+                ProfileMetric(r.forks, "Forks")
+                ProfileMetric(r.openIssues, "Open items")
+            }
+            if (signedIn) {
+                OutlinedButton(onClick = vm::toggleStar,
+                    enabled = d.starred != null && !d.starBusy, modifier = Modifier.fillMaxWidth()) {
+                    if (d.starBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else {
+                        Icon(if (d.starred == true) Icons.Filled.Star else Icons.Outlined.StarBorder, null,
+                            modifier = Modifier.size(18.dp))
+                        Text(when(d.starred) { true -> "Starred"; false -> "Star repository"; null -> "Star status unavailable" },
+                            modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+            } else OutlinedButton(onClick = { vm.go(Destination.Account) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.StarBorder, null); Text("Sign in to star", modifier = Modifier.padding(start = 8.dp))
+            }
+            if (r.topics.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    r.topics.take(12).forEach { BadgeTag(it) }
+                }
+            }
+        }
+    }
+}
+
+/** Deliberately native, safe reading surface. No HTML or JavaScript rendering. */
+@Composable
+private fun ReadingCard(markdown: String) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(17.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                val text = markdown.take(24_000)
+                var code = false
+                text.lines().take(350).forEach { line ->
+                    when {
+                        line.startsWith("```") -> code = !code
+                        code -> Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        line.startsWith("# ") -> Text(line.removePrefix("# "), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                        line.startsWith("## ") -> Text(line.removePrefix("## "), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        line.startsWith("### ") -> Text(line.removePrefix("### "), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold)
+                        line.startsWith("- ") -> Text("• " + line.removePrefix("- "), style = MaterialTheme.typography.bodyMedium)
+                        line.isBlank() -> Spacer(Modifier.height(2.dp))
+                        else -> Text(line, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (markdown.length > 24_000 || text.lines().size > 350)
+                    Text("Preview truncated. Open GitHub for the complete document.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContentRow(entry: ContentEntry, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(13.dp)) {
+        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(if (entry.type == "dir") Icons.Outlined.FolderOpen else Icons.Outlined.InsertDriveFile,
+                contentDescription = entry.type, tint = MaterialTheme.colorScheme.primary)
+            Text(entry.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (entry.type == "file") Text(sizeLabel(entry.size), style = MaterialTheme.typography.labelSmall)
+            Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun sizeLabel(bytes: Long): String =
+    if (bytes >= 1024) String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0) else "$bytes B"
+
+@Composable
+private fun CodeCard(content: String) {
+    val lines = content.lines()
+    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth().padding(12.dp).horizontalScroll(rememberScrollState())) {
+                lines.take(1500).forEachIndexed { i, line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text((i + 1).toString().padStart(4), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                            softWrap = false)
+                    }
+                }
+                if (lines.size > 1500) Text("Preview limited to 1500 lines.", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkCard(item: WorkItem, pull: Boolean, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top) {
+            Icon(if (pull) Icons.Outlined.CallSplit else Icons.Outlined.RadioButtonChecked,
+                contentDescription = if (pull) "Pull request" else "Issue",
+                tint = if (item.state == "open") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("#${item.number} · ${item.user?.login.orEmpty()} · ${item.updatedAt?.take(10).orEmpty()}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BadgeTag(item.state.replaceFirstChar { it.uppercaseChar() })
+                    if (item.draft) BadgeTag("Draft")
+                }
+            }
+        }
+    }
+}

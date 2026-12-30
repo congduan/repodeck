@@ -1,0 +1,89 @@
+package com.congduan.repodeck.data
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class User(
+    val login: String,
+    val id: Long = 0,
+    val name: String? = null,
+    val bio: String? = null,
+    @SerialName("avatar_url") val avatar: String? = null,
+    @SerialName("public_repos") val publicRepos: Int = 0,
+    val followers: Int = 0,
+    val following: Int = 0,
+)
+
+@Serializable
+data class Repo(
+    val id: Long,
+    val name: String,
+    @SerialName("full_name") val fullName: String,
+    val owner: User,
+    val description: String? = null,
+    @SerialName("html_url") val htmlUrl: String,
+    val language: String? = null,
+    @SerialName("stargazers_count") val stars: Int = 0,
+    @SerialName("forks_count") val forks: Int = 0,
+    @SerialName("open_issues_count") val openIssues: Int = 0,
+    @SerialName("private") val isPrivate: Boolean = false,
+    val archived: Boolean = false,
+    @SerialName("default_branch") val defaultBranch: String = "main",
+    @SerialName("updated_at") val updatedAt: String? = null,
+    val topics: List<String> = emptyList(),
+)
+
+@Serializable
+data class SearchResponse(val items: List<Repo> = emptyList())
+
+@Serializable
+data class WorkItem(
+    val id: Long,
+    val number: Int,
+    val title: String,
+    val state: String,
+    val user: User? = null,
+    @SerialName("html_url") val htmlUrl: String,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("pull_request") val pullRequest: kotlinx.serialization.json.JsonObject? = null,
+    val draft: Boolean = false,
+    val body: String? = null,
+)
+
+@Serializable
+data class ContentEntry(
+    val name: String,
+    val path: String,
+    val type: String,
+    val size: Long = 0,
+    val encoding: String? = null,
+    val content: String? = null,
+    @SerialName("html_url") val htmlUrl: String? = null,
+)
+
+@Serializable
+data class Release(
+    val id: Long,
+    @SerialName("tag_name") val tagName: String,
+    val name: String? = null,
+    val body: String? = null,
+    val prerelease: Boolean = false,
+    @SerialName("html_url") val htmlUrl: String,
+    @SerialName("published_at") val publishedAt: String? = null,
+)
+
+@Serializable
+data class InboxSubject(val title: String, val type: String)
+
+@Serializable
+data class InboxItem(
+    val id: String,
+    val unread: Boolean,
+    val reason: String,
+    val subject: InboxSubject,
+    val repository: Repo,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+data class Page<T>(val items: List<T>, val hasNext: Boolean)

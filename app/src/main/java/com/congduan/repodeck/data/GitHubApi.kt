@@ -1,0 +1,194 @@
+package com.congduan.repodeck.data
+
+import java.io.IOException
+import java.util.Base64
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+class GitHubException(val status: Int, val userMessage: String) : IOException(userMessage)
+
+/**
+ * No WebView, backend proxy, credential logging, redirects, or automatic retries for writes.
+ * Only constructed GitHub REST endpoints get the Authorization header.
+ */
+class GitHubApi internal constructor(
+    private val base: HttpUrl,
+    private val client: OkHttpClient,
+) {
+    constructor() : this(
+        "https://api.github.com/".toHttpUrl(),
+        OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build(),
+    )
+
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private data class Result(val body: String, val next: Boolean, val code: Int)
+
+    private suspend fun request(
+        segments: List<String>,
+        token: String?,
+        query: Map<String, String> = emptyMap(),
+        method: String = "GET",
+        acceptNotFound: Boolean = false,
+    ): Result {
+        val url = base.newBuilder().apply {
+            segments.forEach { addPathSegment(it) }
+            query.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        val req = Request.Builder().url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2026-03-10")
+            .header("User-Agent", "RepoDeck-Android/0.1")
+            .apply {
+                if (!token.isNullOrBlank()) header("Authorization", "Bearer $token")
+                when (method) {
+                    "PUT" -> put(ByteArray(0).toRequestBody())
+                    "DELETE" -> delete()
+                }
+            }.build()
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(IOException("Network unavailable. Try again."))
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val result = response.use { r ->
+                            if (!r.isSuccessful && !(acceptNotFound && r.code == 404)) {
+                                val text = when (r.code) {
+                                    401 -> "Token invalid or expired. Check your account."
+                                    403 -> if (r.header("X-RateLimit-Remaining") == "0")
+                                        "GitHub rate limit reached. Wait or sign in." else
+                                        "Access denied. Check token permissions or wait for GitHub rate limits."
+                                    404 -> "Not found or not accessible with this account."
+                                    429 -> "Too many requests. Please try again later."
+                                    in 500..599 -> "GitHub is temporarily unavailable."
+                                    else -> "GitHub request failed (HTTP ${r.code})."
+                                }
+                                throw GitHubException(r.code, text)
+                            }
+                            val next = r.header("Link")?.contains("rel=\"next\"") == true
+                            val body = r.body?.let { body ->
+                                val source = body.source()
+                                val max = 5L * 1024 * 1024
+                                if (source.request(max + 1)) throw IOException("Response too large.")
+                                source.readUtf8()
+                            }.orEmpty()
+                            Result(body, next, r.code)
+                        }
+                        if (cont.isActive) cont.resume(result)
+                    } catch (e: Exception) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                }
+            })
+        }
+    }
+
+    private fun repoPath(owner: String, name: String, vararg rest: String) =
+        listOf("repos", owner, name) + rest.toList()
+    private fun pageQuery(page: Int) = mapOf("page" to page.toString(), "per_page" to "30")
+
+    suspend fun search(query: String, sort: String, page: Int, token: String?): Page<Repo> {
+        val result = request(listOf("search", "repositories"), token,
+            pageQuery(page) + mapOf("q" to query, "sort" to sort, "order" to "desc"))
+        return Page(json.decodeFromString<SearchResponse>(result.body).items, result.next && page < 34)
+    }
+
+    suspend fun account(token: String): User =
+        json.decodeFromString(request(listOf("user"), token).body)
+
+    suspend fun myRepos(token: String, page: Int): Page<Repo> {
+        val r = request(listOf("user", "repos"), token, pageQuery(page) +
+            mapOf("sort" to "updated", "affiliation" to "owner,collaborator,organization_member"))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun stars(token: String, page: Int): Page<Repo> {
+        val r = request(listOf("user", "starred"), token, pageQuery(page) + mapOf("sort" to "created"))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun inbox(token: String, page: Int): Page<InboxItem> {
+        val r = request(listOf("notifications"), token, pageQuery(page) + mapOf("all" to "false"))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun repo(owner: String, name: String, token: String?): Repo =
+        json.decodeFromString(request(repoPath(owner, name), token).body)
+
+    suspend fun starred(repo: Repo, token: String): Boolean =
+        request(listOf("user", "starred", repo.owner.login, repo.name), token, acceptNotFound = true).code == 204
+
+    suspend fun setStar(repo: Repo, token: String, starred: Boolean) {
+        request(listOf("user", "starred", repo.owner.login, repo.name), token,
+            method = if (starred) "PUT" else "DELETE")
+    }
+
+    suspend fun readme(repo: Repo, token: String?): String? {
+        val r = request(repoPath(repo.owner.login, repo.name, "readme"), token, acceptNotFound = true)
+        if (r.code == 404) return null
+        return decodeText(json.decodeFromString<ContentEntry>(r.body))
+    }
+
+    suspend fun contents(repo: Repo, path: String, token: String?): List<ContentEntry> {
+        val parts = path.split('/').filter(String::isNotEmpty)
+        val r = request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
+            mapOf("ref" to repo.defaultBranch))
+        return json.decodeFromString<List<ContentEntry>>(r.body)
+    }
+
+    suspend fun file(repo: Repo, entry: ContentEntry, token: String?): String {
+        if (entry.type != "file" || entry.size > MAX_TEXT_BYTES)
+            throw IOException("This file is not available as a small text file.")
+        val parts = entry.path.split('/').filter(String::isNotEmpty)
+        val r = request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
+            mapOf("ref" to repo.defaultBranch))
+        return decodeText(json.decodeFromString<ContentEntry>(r.body))
+    }
+
+    suspend fun work(repo: Repo, pulls: Boolean, state: String, token: String?, page: Int): Page<WorkItem> {
+        val r = request(repoPath(repo.owner.login, repo.name, if (pulls) "pulls" else "issues"),
+            token, pageQuery(page) + mapOf("state" to state, "sort" to "updated", "direction" to "desc"))
+        val values = json.decodeFromString<List<WorkItem>>(r.body)
+        return Page(if (pulls) values else values.filter { it.pullRequest == null }, r.next)
+    }
+
+    suspend fun releases(repo: Repo, token: String?, page: Int): Page<Release> {
+        val r = request(repoPath(repo.owner.login, repo.name, "releases"), token, pageQuery(page))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    companion object {
+        const val MAX_TEXT_BYTES = 256 * 1024L
+
+        fun decodeText(entry: ContentEntry): String {
+            if (entry.size > MAX_TEXT_BYTES || entry.encoding != "base64" || entry.content == null)
+                throw IOException("File is too large or is not available as text.")
+            val raw = try {
+                Base64.getDecoder().decode(entry.content.filterNot(Char::isWhitespace))
+            } catch (_: IllegalArgumentException) { throw IOException("Invalid content encoding.") }
+            if (raw.size > MAX_TEXT_BYTES || raw.any { it == 0.toByte() })
+                throw IOException("Binary or oversized file. Open on GitHub instead.")
+            val decoded = raw.decodeToString()
+            if (decoded.contains('\uFFFD')) throw IOException("File is not valid UTF-8 text.")
+            return decoded
+        }
+    }
+}
