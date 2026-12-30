@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="640" viewBox="0 0 1100 640" role="img" aria-label="RepoDeck architecture">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#6CF0BC"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#7C948B"/>
+    </marker>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C1514"/>
+      <stop offset="1" stop-color="#12211F"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="640" rx="24" fill="url(#bg)"/>
+
+  <text x="48" y="58" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="800" fill="#EAF4EF">RepoDeck architecture</text>
+  <text x="48" y="86" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8FA9A0">Kotlin · Jetpack Compose · Material 3 · Coroutines / StateFlow · OkHttp · Kotlin Serialization</text>
+
+  <!-- Layer 1: UI -->
+  <rect x="48" y="122" width="1004" height="128" rx="18" fill="#142522" stroke="#2A4A43"/>
+  <text x="72" y="154" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#6CF0BC" letter-spacing="1.2">UI LAYER</text>
+  <rect x="72" y="170" width="220" height="58" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="182" y="204" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">Compose screens</text>
+  <rect x="312" y="170" width="250" height="58" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="437" y="204" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">Material 3 light / dark</text>
+  <rect x="582" y="170" width="216" height="58" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="690" y="204" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">Phone bar · wide rail</text>
+  <rect x="818" y="170" width="210" height="58" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="923" y="204" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">Native text preview</text>
+
+  <path d="M550 250V292" stroke="#6CF0BC" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: ViewModel -->
+  <rect x="48" y="298" width="1004" height="112" rx="18" fill="#142522" stroke="#2A4A43"/>
+  <text x="72" y="328" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#6CF0BC" letter-spacing="1.2">STATE LAYER</text>
+  <rect x="72" y="342" width="310" height="50" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="227" y="372" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">DeckViewModel · immutable state</text>
+  <rect x="402" y="342" width="296" height="50" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="550" y="372" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">StateFlow · lifecycle collection</text>
+  <rect x="718" y="342" width="310" height="50" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="873" y="372" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">Session epochs · job cancellation</text>
+
+  <path d="M420 410V452" stroke="#6CF0BC" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Layer 3: Data -->
+  <rect x="48" y="458" width="620" height="130" rx="18" fill="#142522" stroke="#2A4A43"/>
+  <text x="72" y="488" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#6CF0BC" letter-spacing="1.2">DATA LAYER</text>
+  <rect x="72" y="502" width="272" height="62" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="208" y="530" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">GitHubApi · typed REST</text>
+  <text x="208" y="551" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#8FA9A0">OkHttp · no redirects</text>
+  <rect x="364" y="502" width="280" height="62" rx="12" fill="#1B332E" stroke="#345A52"/>
+  <text x="504" y="530" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#E4F1EA">TokenStore · AES-GCM</text>
+  <text x="504" y="551" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#8FA9A0">Android Keystore key</text>
+
+  <path d="M668 523H744" stroke="#6CF0BC" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- GitHub -->
+  <rect x="752" y="458" width="300" height="130" rx="18" fill="#162B28" stroke="#3F6E63"/>
+  <text x="902" y="510" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#9EF4D1">GitHub REST API</text>
+  <text x="902" y="540" text-anchor="middle" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#8FA9A0">HTTPS · token sent only here</text>
+
+  <!-- Boundary note -->
+  <text x="48" y="620" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#7C948B">No WebView, backend proxy, analytics or credential logging. Remote content is rendered as native text.</text>
+</svg>

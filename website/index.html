@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepoDeck — A native Android workspace for GitHub</title>
+<meta name="description" content="RepoDeck is an open-source native Android GitHub client built with Kotlin, Jetpack Compose and Material 3. No WebView, no backend proxy, no analytics.">
+<meta property="og:title" content="RepoDeck — A native Android workspace for GitHub">
+<meta property="og:image" content="assets/banner.svg">
+<style>
+  :root {
+    --bg: #0b1312; --bg-soft: #111e1c; --panel: #142522; --panel-2: #1a2f2b;
+    --line: #24423b; --line-soft: #1b322e; --text: #e6f2ec; --muted: #93aba2;
+    --accent: #6cf0bc; --accent-ink: #0b1312; --radius: 18px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { width: min(1120px, calc(100% - 48px)); margin: 0 auto; }
+  header.site {
+    position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px);
+    background: rgba(11, 19, 18, 0.86); border-bottom: 1px solid var(--line-soft);
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 0; }
+  .brand { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 800; font-size: 19px; letter-spacing: -0.01em; }
+  .brand:hover { text-decoration: none; }
+  .mark {
+    width: 34px; height: 34px; border-radius: 10px; background: var(--accent);
+    display: grid; place-items: center; flex: none;
+  }
+  .mark svg { width: 20px; height: 20px; }
+  .nav-links { display: flex; gap: 22px; font-size: 14px; font-weight: 600; }
+  .nav-links a { color: var(--muted); }
+  .nav-links a:hover { color: var(--text); text-decoration: none; }
+  @media (max-width: 640px) { .nav-links a:nth-child(n+3) { display: none; } }
+
+  .hero { padding: 72px 0 40px; text-align: center; }
+  .eyebrow {
+    display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--accent); background: rgba(108, 240, 188, 0.09);
+    border: 1px solid rgba(108, 240, 188, 0.25); border-radius: 999px; padding: 5px 14px;
+  }
+  h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.05; margin: 20px 0 16px; letter-spacing: -0.03em; }
+  h1 span { color: var(--accent); }
+  .lede { max-width: 660px; margin: 0 auto; color: var(--muted); font-size: clamp(16px, 2vw, 19px); }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 30px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 12px;
+    font-weight: 700; font-size: 15px; border: 1px solid var(--line); color: var(--text);
+    background: var(--panel); transition: border-color .15s, transform .15s;
+  }
+  .btn:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.primary:hover { filter: brightness(1.05); }
+  .hero-banner {
+    margin: 46px 0 0; border-radius: var(--radius); overflow: hidden;
+    border: 1px solid var(--line-soft); background: var(--panel);
+  }
+  .hero-banner img { display: block; width: 100%; height: auto; }
+
+  section { padding: 64px 0 0; }
+  .section-head { margin-bottom: 26px; }
+  .kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; }
+  h2 { font-size: clamp(24px, 3.4vw, 34px); margin: 0; letter-spacing: -0.02em; }
+  .section-head p { color: var(--muted); max-width: 680px; margin: 10px 0 0; }
+
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .grid-3 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 600px) { .grid-3 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius);
+    padding: 22px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .card .ico {
+    width: 38px; height: 38px; border-radius: 10px; background: rgba(108, 240, 188, 0.1);
+    border: 1px solid rgba(108, 240, 188, 0.22); display: grid; place-items: center;
+    margin-bottom: 14px; color: var(--accent); font-size: 18px;
+  }
+
+  .arch { border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line-soft); background: var(--panel); }
+  .arch img { display: block; width: 100%; height: auto; }
+
+  pre {
+    margin: 0; padding: 18px 20px; overflow-x: auto; border-radius: 14px;
+    background: #0a1211; border: 1px solid var(--line-soft);
+    font: 13.5px/1.6 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #cfe6dd;
+  }
+  pre .c { color: #6f8a81; }
+  pre .g { color: var(--accent); }
+  .two-col { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; align-items: start; }
+  @media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
+  .step-list { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 14px; }
+  .step-list li {
+    counter-increment: s; display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: start;
+    color: var(--muted); font-size: 14.5px;
+  }
+  .step-list li::before {
+    content: counter(s); width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center;
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--accent);
+    font-size: 12px; font-weight: 700; margin-top: 1px;
+  }
+  .step-list strong { color: var(--text); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  th { color: var(--accent); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+  td:first-child { white-space: nowrap; color: var(--text); font-weight: 600; }
+  td { color: var(--muted); }
+  .table-card { border: 1px solid var(--line-soft); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+
+  .status-list { display: grid; gap: 12px; }
+  .status { display: grid; grid-template-columns: 92px 1fr; gap: 14px; align-items: start; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 14px; }
+  .pill { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; text-align: center; }
+  .pill.done { background: rgba(108, 240, 188, 0.14); color: var(--accent); border: 1px solid rgba(108, 240, 188, 0.3); }
+  .pill.next { background: rgba(164, 205, 228, 0.12); color: #a4cde4; border: 1px solid rgba(164, 205, 228, 0.28); }
+  .pill.later { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+  .status p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .status strong { color: var(--text); }
+
+  .docs-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .docs-grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 520px) { .docs-grid { grid-template-columns: 1fr; } }
+  .doc-link {
+    display: block; padding: 18px; border-radius: 14px; background: var(--panel);
+    border: 1px solid var(--line-soft); color: var(--text); font-weight: 700; font-size: 14.5px;
+    transition: border-color .15s, transform .15s;
+  }
+  .doc-link:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+  .doc-link span { display: block; color: var(--muted); font-weight: 500; font-size: 13px; margin-top: 4px; }
+
+  footer { margin-top: 72px; padding: 28px 0 40px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 13.5px; }
+  .foot { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<header class="site">
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#6cf0bc"/><rect x="27" y="22" width="15" height="64" rx="3" fill="#0b1312"/><rect x="66" y="22" width="15" height="64" rx="3" fill="#0b1312"/><rect x="42" y="38" width="24" height="12" rx="3" fill="#0b1312"/><rect x="42" y="58" width="24" height="12" rx="3" fill="#0b1312"/></svg>
+      </span>
+      RepoDeck
+    </a>
+    <nav class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#build">Build</a>
+      <a href="#status">Status</a>
+      <a href="#docs">Docs</a>
+      <a href="https://github.com/congduan/repodeck">GitHub →</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap">
+    <section class="hero" style="padding-top:56px">
+      <span class="eyebrow">v0.1.0 · Developer preview</span>
+      <h1>A native Android<br>workspace for <span>GitHub</span></h1>
+      <p class="lede">Built with Kotlin, Jetpack Compose and Material 3. No WebView, no intermediary backend, no analytics — your token goes only to the GitHub REST API.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/congduan/repodeck/releases">Download APK</a>
+        <a class="btn" href="https://github.com/congduan/repodeck">View source</a>
+        <a class="btn" href="https://github.com/congduan/repodeck/blob/main/README.zh-CN.md">中文说明</a>
+      </div>
+      <div class="hero-banner">
+        <img src="assets/banner.svg" alt="RepoDeck — a native Android workspace for GitHub">
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-head">
+        <p class="kicker">Experience</p>
+        <h2>Built like a real client, not a wrapper</h2>
+        <p>Every screen maps directly to typed GitHub REST endpoints. Nothing is faked, nothing is proxied.</p>
+      </div>
+      <div class="grid-3">
+        <div class="card"><div class="ico">◈</div><h3>Discover &amp; search</h3><p>GitHub query syntax, sort by stars, forks or updates, paginated results.</p></div>
+        <div class="card"><div class="ico">★</div><h3>Explicit starring</h3><p>Star and unstar through real API calls and verify the resulting server state — no optimistic guesses.</p></div>
+        <div class="card"><div class="ico">⌂</div><h3>Repository detail</h3><p>Overview, README preview, default-branch directory browsing, small UTF-8 source files, releases.</p></div>
+        <div class="card"><div class="ico">◉</div><h3>Issues &amp; PRs</h3><p>Searchable lists with open/closed filters and readable descriptions. Unsupported actions hand off to GitHub.</p></div>
+        <div class="card"><div class="ico">✉</div><h3>Inbox</h3><p>Unread notification threads for signed-in users, with pagination and explicit refresh.</p></div>
+        <div class="card"><div class="ico">⚿</div><h3>Keystore storage</h3><p>Your personal access token is encrypted at rest with an Android Keystore AES/GCM key.</p></div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="section-head">
+        <p class="kicker">Architecture</p>
+        <h2>One state flow, cancelable by design</h2>
+        <p>Compose UI collects a single immutable StateFlow. Account changes bump a session epoch and cancel in-flight jobs.</p>
+      </div>
+      <div class="arch"><img src="assets/architecture.svg" alt="RepoDeck architecture diagram"></div>
+      <div class="table-card" style="margin-top:16px">
+        <table>
+          <thead><tr><th>Layer</th><th>Responsibility</th></tr></thead>
+          <tbody>
+            <tr><td>ui/</td><td>Compose screens, one immutable StateFlow ViewModel, lifecycle-aware collection, cancelable jobs, session epochs across account boundaries.</td></tr>
+            <tr><td>data/</td><td>GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage.</td></tr>
+            <tr><td>test/</td><td>MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits and binary/invalid content rejection.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="build">
+      <div class="section-head">
+        <p class="kicker">Build &amp; run</p>
+        <h2>From clone to APK</h2>
+        <p>JDK 17, Android SDK platform 35, build-tools 35.0.0, Gradle wrapper 8.9.</p>
+      </div>
+      <div class="two-col">
+        <pre><span class="c"># unit tests, lint and debug APK</span>
+./gradlew testDebugUnitTest lintDebug assembleDebug
+
+<span class="c"># output</span>
+app/build/outputs/apk/debug/app-debug.apk</pre>
+        <ol class="step-list">
+          <li><span><strong>Public browsing needs no account.</strong> Discover and search work immediately.</span></li>
+          <li><span><strong>Account features use a personal access token</strong> created in GitHub settings with the narrowest scope and an expiry.</span></li>
+          <li><span><strong>Inbox requires a classic PAT</strong> with notification access; fine-grained tokens are not supported by that endpoint.</span></li>
+          <li><span><strong>CI runs the same tasks</strong> on every push and uploads the APK, test report and lint report.</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="status">
+      <div class="section-head">
+        <p class="kicker">Status</p>
+        <h2>Honest about what works today</h2>
+      </div>
+      <div class="status-list">
+        <div class="status"><span class="pill done">Verified</span><p><strong>Build, unit tests and release lint</strong> run locally and in Android CI; the debug APK is published as a release asset.</p></div>
+        <div class="status"><span class="pill next">Next</span><p><strong>OAuth device flow, Room offline cache, account switching</strong> and richer Markdown rendering.</p></div>
+        <div class="status"><span class="pill later">Later</span><p><strong>PR review &amp; diffs, Actions logs, issue creation</strong>, adaptive panes, TalkBack and localization.</p></div>
+        <div class="status"><span class="pill later">Pending</span><p><strong>On-device acceptance:</strong> screenshots, accessibility checks and real-device API journeys.</p></div>
+      </div>
+    </section>
+
+    <section id="docs">
+      <div class="section-head">
+        <p class="kicker">Documentation</p>
+        <h2>Read more</h2>
+      </div>
+      <div class="docs-grid">
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/README.md">README <span>English overview</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/README.zh-CN.md">中文 README <span>中文说明</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/docs/ROADMAP.md">Roadmap <span>P0 → P2 milestones</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/CHANGELOG.md">Changelog <span>Release notes</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/CONTRIBUTING.md">Contributing <span>Dev setup &amp; PR rules</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/SECURITY.md">Security <span>Design boundaries</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/blob/main/SUPPORT.md">Support <span>Known limitations</span></a>
+        <a class="doc-link" href="https://github.com/congduan/repodeck/releases">Releases <span>APK downloads</span></a>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>© 2026 congduan · Licensed under Apache-2.0</span>
+    <span>RepoDeck is independent and not affiliated with GitHub.</span>
+  </div>
+</footer>
+</body>
+</html>

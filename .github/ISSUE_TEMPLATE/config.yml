@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/congduan/repodeck/security/advisories/new
+    about: Report security issues privately. Never post tokens or private data publicly.
+  - name: Support
+    url: https://github.com/congduan/repodeck/blob/main/SUPPORT.md
+    about: Read the support notes and known limitations first.

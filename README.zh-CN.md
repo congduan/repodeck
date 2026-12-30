@@ -1,0 +1,63 @@
+# RepoDeck
+
+**面向开发者的 Android 原生 GitHub 工作台。** Kotlin、Jetpack Compose、Material 3 —— 不是网页套壳，没有中转服务器，没有埋点。
+
+[![Android CI](https://github.com/congduan/repodeck/actions/workflows/android.yml/badge.svg)](https://github.com/congduan/repodeck/actions/workflows/android.yml)
+[![Release](https://img.shields.io/github/v/release/congduan/repodeck?include_prereleases&sort=semver)](https://github.com/congduan/repodeck/releases)
+[![License](https://img.shields.io/github/license/congduan/repodeck)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+
+<img src="docs/assets/banner.svg" alt="RepoDeck banner" width="100%">
+
+[English](README.md) · [路线图](docs/ROADMAP.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
+
+> 0.1.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+
+## 功能
+
+- 发现/搜索公开仓库，支持 GitHub 搜索语法；按 Stars、更新时间、Fork 排序，列表分页。
+- 登录后浏览个人仓库、收藏与未读通知；收藏与取消收藏均由真实 API 确认。
+- 仓库概览、README 原生预览、默认分支目录与小体积 UTF-8 源文件；Issue/PR 列表与开关状态筛选；Release 历史。
+- 阅读 Issue、PR、Release 描述；未支持的操作跳转到对应 GitHub 页面。
+- 使用个人访问令牌登录，令牌经 Android Keystore AES-GCM 加密存储；收藏/取消收藏走显式 API 并回读校验。
+- Material 3 深浅主题、edge-to-edge 布局、手机底栏与宽屏侧栏、文本选择、加载/出错/空状态。不编造任何指标。
+- 无 WebView、无后端代理、无统计埋点、不记录令牌日志。
+
+## 下载与构建
+
+在 [Releases](https://github.com/congduan/repodeck/releases) 下载最新调试 APK（debug 签名预览版，不用于生产分发）。
+
+环境要求：JDK 17、Android SDK platform 35 与 build-tools 35.0.0、Gradle wrapper 8.9。
+
+```bash
+./gradlew testDebugUnitTest lintDebug assembleDebug
+```
+
+APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行同样任务，并上传 APK、测试报告与 Lint 报告为构建产物。仓库不提交发布/签名密钥。
+
+## 架构
+
+<img src="docs/assets/architecture.svg" alt="RepoDeck architecture" width="100%">
+
+| 层 | 职责 |
+|---|---|
+| `ui/` | Compose 页面、单一不可变 `StateFlow` ViewModel、生命周期感知收集、可取消任务、跨账号会话代际隔离 |
+| `data/` | 可取消 OkHttp 的 GitHub REST 传输层、类型化 Kotlin Serialization 模型、输入边界校验、Keystore AES-GCM 凭据存储 |
+| `test/` | MockWebServer 校验分页、Authorization 头、显式写方法、重定向、限流与二进制/非法内容拒绝 |
+
+## 认证与隐私
+
+公开发现与浏览无需令牌。账号相关功能请在 GitHub 设置中创建限定范围、带过期时间的令牌并在设备上输入。仓库权限按需授予；收藏需要对应的用户权限。通知接口需要支持通知权限的经典 PAT，细粒度 PAT 不支持。参见 [GitHub 权限说明](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) 与 [通知接口文档](https://docs.github.com/en/rest/activity/notifications)。切勿在 Issue 或聊天中提交令牌。
+
+令牌仅直连 GitHub REST API，不写日志，使用 Android Keystore 加密落盘。退出登录会删除本地凭据并清空已加载的账号内容。公开头像可能从 GitHub 头像 CDN 加载。所有文件/README 预览均为原生文本，不运行远程 HTML 或 JavaScript。超过 256 KiB 的文件与二进制文件不在应用内显示。
+
+## 状态与路线图
+
+见 [docs/ROADMAP.md](docs/ROADMAP.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、多账号切换与 Room 离线缓存、更完整的 Markdown 渲染以及真机验收。
+
+## 参与贡献
+
+请先开一个聚焦的 Issue 说明复现步骤（不要带令牌或私有数据），再提交带测试与验证说明的 PR。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+Apache-2.0 许可。

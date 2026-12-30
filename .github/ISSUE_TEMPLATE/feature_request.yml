@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest an improvement for RepoDeck
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and what is missing or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would expect.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Discovery / search
+        - Repositories / stars
+        - Notifications
+        - Repository detail (README, files, issues/PRs, releases)
+        - Authentication / account
+        - Design / accessibility
+        - Build / CI / tooling
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Project constraints
+      options:
+        - label: This request is compatible with "no WebView, no backend proxy, no analytics".
+          required: true

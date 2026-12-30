@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-31
+
+Developer preview — first public source drop.
+
+### Added
+- Discover and search public repositories with GitHub query syntax, sorting (stars, forks, updates) and pagination.
+- Personal repositories, starred repositories and unread notification threads for signed-in users.
+- Repository overview: README preview, default-branch directory browsing, small UTF-8 source files, Issue/PR lists with open/closed filters, release history, and "open on GitHub" hand-off.
+- Personal access token sign-in stored with Android Keystore AES/GCM; explicit star/unstar verified against the server.
+- Material 3 light/dark theme, edge-to-edge layout, bottom navigation on phones and navigation rail on wide screens, selectable text, loading/error/empty states.
+- MockWebServer unit tests covering pagination, authorization headers, explicit write methods, redirect refusal, rate-limit reporting and binary/invalid content rejection.
+- Android CI workflow (unit tests, lint, debug APK artifact) and tag-driven release workflow.
+
+### Known limitations
+- No OAuth device flow yet; sign-in uses a manually created personal access token.
+- No offline cache, account switching, Markdown rendering or syntax highlighting.
+- Issue/PR discussions are read-only; write actions open the GitHub page.
+- On-device acceptance (screenshots, accessibility checks, real-device API journeys) is still pending.

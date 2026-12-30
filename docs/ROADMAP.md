@@ -3,7 +3,8 @@
 The aim is a high-quality native GitHub client independent from the official app. Security and correctness outrank feature count. Each milestone is accepted only after a successful Android build, unit/instrumentation tests and physical Android testing.
 
 ## P0 · verified core experience
-- [ ] Green CI, install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks.
+- [x] Green CI (unit tests, lint, debug APK artifact) with the APK checked via `aapt`/`apksigner`.
+- [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks.
 - [ ] OAuth device authorization with a registered client ID, safe user code polling, expiry and revocation handling; no client secret in Android.
 - [ ] Account switching, Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
 - [ ] Proper Markdown rendering, code syntax highlighting, branch/tag selection, full issue/PR discussions and notification routing.
