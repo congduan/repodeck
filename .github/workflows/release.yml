@@ -24,7 +24,17 @@ jobs:
           SDKMANAGER="$(ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -n 1)"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Restore preview signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.REPODECK_KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/repodeck-preview.jks"
       - name: Test, lint and build
+        env:
+          REPODECK_KEYSTORE_PASSWORD: ${{ secrets.REPODECK_KEYSTORE_PASSWORD }}
+          REPODECK_KEY_ALIAS: ${{ secrets.REPODECK_KEY_ALIAS }}
+          REPODECK_KEY_PASSWORD: ${{ secrets.REPODECK_KEY_PASSWORD }}
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
       - name: Package artifacts
         run: |
@@ -45,4 +55,4 @@ jobs:
             2. Allow installation from the browser/files app when prompted.
             3. Verify the download against `SHA256SUMS.txt`.
 
-            This is a minified preview build **signed with the Android debug key** — not for production distribution. Public browsing works without an account; account features require a personal access token entered on the device (classic PAT with notification access for the Inbox).
+            This is a minified preview build signed with the project's stable preview key (not for production distribution). Earlier debug-signed builds must be uninstalled once before installing. Public browsing works without an account; account features require a personal access token entered on the device (classic PAT with notification access for the Inbox).

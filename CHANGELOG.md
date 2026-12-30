@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
+### Fixed
+- Use a stable project preview signing key for release APKs instead of the ephemeral Android debug key, so future updates install in place.
+- CI restores the signing key from repository secrets; the key itself is never committed.
+
+### Note
+- Builds signed with the earlier ephemeral debug key must be uninstalled once before installing 0.1.2 or later.
+
 ## [0.1.1] - 2026-12-31
 
 ### Added

@@ -5,6 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val previewStorePath = providers.gradleProperty("repodeck.storeFile").orNull
+    ?: System.getenv("REPODECK_KEYSTORE_FILE")
+    ?: "${System.getProperty("user.home")}/.android/repodeck-preview.jks"
+val previewStoreFile = file(previewStorePath)
+val previewStorePassword = providers.gradleProperty("repodeck.storePassword").orNull
+    ?: System.getenv("REPODECK_KEYSTORE_PASSWORD")
+val previewKeyAlias = providers.gradleProperty("repodeck.keyAlias").orNull
+    ?: System.getenv("REPODECK_KEY_ALIAS") ?: "repodeck"
+val previewKeyPassword = providers.gradleProperty("repodeck.keyPassword").orNull
+    ?: System.getenv("REPODECK_KEY_PASSWORD")
+
 android {
     namespace = "com.congduan.repodeck"
     compileSdk = 35
@@ -12,8 +23,8 @@ android {
         applicationId = "com.congduan.repodeck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
@@ -22,11 +33,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    signingConfigs {
+        if (previewStoreFile.exists() && !previewStorePassword.isNullOrBlank() && !previewKeyPassword.isNullOrBlank()) {
+            create("preview") {
+                storeFile = previewStoreFile
+                storePassword = previewStorePassword
+                keyAlias = previewKeyAlias
+                keyPassword = previewKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("preview") ?: signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

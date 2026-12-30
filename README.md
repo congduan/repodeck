@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.1.1. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.1.2. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -26,7 +26,7 @@
 
 ## Download & build
 
-Grab the latest preview APK from [Releases](https://github.com/congduan/repodeck/releases) (minified, signed with the Android debug key; not for production distribution).
+Grab the latest preview APK from [Releases](https://github.com/congduan/repodeck/releases) (minified, signed with a stable project preview key; not for production distribution).
 
 Requirements: JDK 17, Android SDK platform 35 + build-tools 35.0.0, Gradle wrapper 8.9.
 

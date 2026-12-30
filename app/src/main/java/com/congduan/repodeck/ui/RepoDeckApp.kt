@@ -465,7 +465,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.1.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.1.2 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
