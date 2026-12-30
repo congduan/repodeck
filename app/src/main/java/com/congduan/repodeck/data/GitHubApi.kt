@@ -7,10 +7,13 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -44,6 +47,7 @@ class GitHubApi internal constructor(
         query: Map<String, String> = emptyMap(),
         method: String = "GET",
         acceptNotFound: Boolean = false,
+        body: String? = null,
     ): Result {
         val url = base.newBuilder().apply {
             segments.forEach { addPathSegment(it) }
@@ -55,9 +59,12 @@ class GitHubApi internal constructor(
             .header("User-Agent", "RepoDeck-Android/0.1")
             .apply {
                 if (!token.isNullOrBlank()) header("Authorization", "Bearer $token")
-                when (method) {
-                    "PUT" -> put(ByteArray(0).toRequestBody())
-                    "DELETE" -> delete()
+                when {
+                    method == "DELETE" -> delete()
+                    body != null -> method(method, body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    method == "PUT" -> put(ByteArray(0).toRequestBody())
+                    method == "POST" -> post(ByteArray(0).toRequestBody())
+                    method == "PATCH" -> patch(ByteArray(0).toRequestBody())
                 }
             }.build()
         return suspendCancellableCoroutine { cont ->
@@ -77,6 +84,8 @@ class GitHubApi internal constructor(
                                         "GitHub rate limit reached. Wait or sign in." else
                                         "Access denied. Check token permissions or wait for GitHub rate limits."
                                     404 -> "Not found or not accessible with this account."
+                                    409 -> "Conflict: the content changed on GitHub. Reload and try again."
+                                    422 -> "GitHub rejected the change. Check the input and your token permissions."
                                     429 -> "Too many requests. Please try again later."
                                     in 500..599 -> "GitHub is temporarily unavailable."
                                     else -> "GitHub request failed (HTTP ${r.code})."
@@ -141,11 +150,13 @@ class GitHubApi internal constructor(
             method = if (starred) "PUT" else "DELETE")
     }
 
-    suspend fun readme(repo: Repo, token: String?): String? {
+    suspend fun readmeEntry(repo: Repo, token: String?): ContentEntry? {
         val r = request(repoPath(repo.owner.login, repo.name, "readme"), token, acceptNotFound = true)
         if (r.code == 404) return null
-        return decodeText(json.decodeFromString<ContentEntry>(r.body))
+        return json.decodeFromString<ContentEntry>(r.body)
     }
+
+    suspend fun readme(repo: Repo, token: String?): String? = readmeEntry(repo, token)?.let { decodeText(it) }
 
     suspend fun contents(repo: Repo, path: String, token: String?): List<ContentEntry> {
         val parts = path.split('/').filter(String::isNotEmpty)
@@ -154,13 +165,77 @@ class GitHubApi internal constructor(
         return json.decodeFromString<List<ContentEntry>>(r.body)
     }
 
-    suspend fun file(repo: Repo, entry: ContentEntry, token: String?): String {
+    suspend fun fileEntry(repo: Repo, entry: ContentEntry, token: String?): ContentEntry {
         if (entry.type != "file" || entry.size > MAX_TEXT_BYTES)
             throw IOException("This file is not available as a small text file.")
         val parts = entry.path.split('/').filter(String::isNotEmpty)
         val r = request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
             mapOf("ref" to repo.defaultBranch))
-        return decodeText(json.decodeFromString<ContentEntry>(r.body))
+        val fetched = json.decodeFromString<ContentEntry>(r.body)
+        decodeText(fetched)
+        return fetched
+    }
+
+    suspend fun file(repo: Repo, entry: ContentEntry, token: String?): String =
+        decodeText(fileEntry(repo, entry, token))
+
+    /** Commits UTF-8 text to the repository via the contents API. The caller reloads to verify. */
+    suspend fun updateFile(repo: Repo, path: String, sha: String, content: String, message: String, token: String) {
+        val encoded = Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
+        val payload = buildJsonObject {
+            put("message", message.ifBlank { "Update $path" })
+            put("content", encoded)
+            put("sha", sha)
+            put("branch", repo.defaultBranch)
+        }.toString()
+        val parts = path.split('/').filter(String::isNotEmpty)
+        request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
+            method = "PUT", body = payload)
+    }
+
+    suspend fun updateWork(
+        repo: Repo,
+        pull: Boolean,
+        number: Int,
+        token: String,
+        title: String? = null,
+        body: String? = null,
+        state: String? = null,
+    ): WorkItem {
+        val payload = buildJsonObject {
+            if (title != null) put("title", title)
+            if (body != null) put("body", body)
+            if (state != null) put("state", state)
+        }.toString()
+        val endpoint = if (pull) "pulls" else "issues"
+        val r = request(repoPath(repo.owner.login, repo.name, endpoint, number.toString()), token,
+            method = "PATCH", body = payload)
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun comments(repo: Repo, number: Int, token: String?, page: Int): Page<WorkComment> {
+        val r = request(repoPath(repo.owner.login, repo.name, "issues", number.toString(), "comments"),
+            token, pageQuery(page))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun createComment(repo: Repo, number: Int, token: String, body: String): WorkComment {
+        val payload = buildJsonObject { put("body", body) }.toString()
+        val r = request(repoPath(repo.owner.login, repo.name, "issues", number.toString(), "comments"),
+            token, method = "POST", body = payload)
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun updateComment(repo: Repo, commentId: Long, token: String, body: String): WorkComment {
+        val payload = buildJsonObject { put("body", body) }.toString()
+        val r = request(repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString()),
+            token, method = "PATCH", body = payload)
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun deleteComment(repo: Repo, commentId: Long, token: String) {
+        request(repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString()),
+            token, method = "DELETE")
     }
 
     suspend fun work(repo: Repo, pulls: Boolean, state: String, token: String?, page: Int): Page<WorkItem> {

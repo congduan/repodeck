@@ -153,4 +153,83 @@ class GitHubApiTest {
             assertTrue(e.message.orEmpty().contains("too large", ignoreCase = true))
         }
     }
+    @Test fun updateFilePutsBase64ContentWithShaAndBranch() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project",
+            defaultBranch = "trunk")
+        server.enqueue(MockResponse().setBody("""{"content":{"path":"docs/a.md"}}"""))
+        api.updateFile(repo, "docs/a.md", "sha-1", "hello", "Update docs/a.md", "test-token")
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/repos/demo/project/contents/docs/a.md", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"sha\":\"sha-1\""))
+        assertTrue(body.contains("\"branch\":\"trunk\""))
+        assertTrue(body.contains("\"content\":\"${Base64.getEncoder().encodeToString("hello".toByteArray())}\""))
+        assertTrue(body.contains("\"message\":\"Update docs/a.md\""))
+    }
+
+    @Test fun editWorkPatchesPullsEndpointAndReturnsUpdatedItem() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":11,"number":7,"title":"New title","state":"open","html_url":"https://github.com/demo/project/pull/7","body":"New body"}"""))
+        val updated = api.updateWork(repo, pull = true, number = 7, token = "test-token",
+            title = "New title", body = "New body")
+        assertEquals("New title", updated.title)
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/repos/demo/project/pulls/7", req.requestUrl!!.encodedPath)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"title\":\"New title\""))
+        assertTrue(body.contains("\"body\":\"New body\""))
+        assertFalse(body.contains("\"state\""))
+    }
+
+    @Test fun closeIssueUsesIssuesEndpoint() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":12,"number":3,"title":"bug","state":"closed","html_url":"https://github.com/demo/project/issues/3"}"""))
+        val updated = api.updateWork(repo, pull = false, number = 3, token = "test-token", state = "closed")
+        assertEquals("closed", updated.state)
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/repos/demo/project/issues/3", req.requestUrl!!.encodedPath)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"state\":\"closed\""))
+        assertFalse(body.contains("\"title\""))
+    }
+
+    @Test fun commentLifecycleUsesIssuesCommentsEndpoints() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":99,"body":"first","user":{"login":"demo"}}"""))
+        val created = api.createComment(repo, 4, "test-token", "first")
+        assertEquals(99L, created.id)
+        var req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/issues/4/comments", req.requestUrl!!.encodedPath)
+        assertTrue(req.body.readUtf8().contains("\"body\":\"first\""))
+
+        server.enqueue(MockResponse().setBody("""{"id":99,"body":"edited"}"""))
+        val edited = api.updateComment(repo, 99, "test-token", "edited")
+        assertEquals("edited", edited.body)
+        req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/repos/demo/project/issues/comments/99", req.requestUrl!!.encodedPath)
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.deleteComment(repo, 99, "test-token")
+        req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/repos/demo/project/issues/comments/99", req.requestUrl!!.encodedPath)
+    }
+
+    @Test fun commentsReadAllowsAnonymousAccess() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""[{"id":1,"body":"hi","user":{"login":"x"}}]"""))
+        val page = api.comments(repo, 2, null, 1)
+        assertEquals("hi", page.items.single().body)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/issues/2/comments", req.requestUrl!!.encodedPath)
+        assertNull(req.getHeader("Authorization"))
+    }
 }

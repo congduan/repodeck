@@ -12,13 +12,14 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.1.2 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.2.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 
 - 发现/搜索公开仓库，支持 GitHub 搜索语法；按 Stars、更新时间、Fork 排序，列表分页。
 - 登录后浏览个人仓库、收藏与未读通知；收藏与取消收藏均由真实 API 确认。
 - 仓库概览、README 原生 Markdown 渲染（标题、强调、列表、任务列表、表格、引用、代码块、链接与图片）、默认分支目录与小体积 UTF-8 源文件；Issue/PR 列表与开关状态筛选；Release 历史。
+- 编辑能力：修改 Issue/PR 标题、正文与开关状态；读取、发表、编辑、删除自己的评论；编辑 README 或任意小体积 UTF-8 文件并直接提交到默认分支（contents API）。
 - 阅读 Issue、PR、Release 描述；未支持的操作跳转到对应 GitHub 页面。
 - 使用个人访问令牌登录，令牌经 Android Keystore AES-GCM 加密存储；收藏/取消收藏走显式 API 并回读校验。
 - Material 3 深浅主题、edge-to-edge 布局、手机底栏与宽屏侧栏、文本选择、加载/出错/空状态。不编造任何指标。
@@ -54,7 +55,7 @@ APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行
 
 ## 状态与路线图
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、多账号切换与 Room 离线缓存、代码语法高亮以及真机验收。
+见 [docs/ROADMAP.md](docs/ROADMAP.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、多账号切换与 Room 离线缓存、代码语法高亮以及真机验收。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
 
 ## 参与贡献
 

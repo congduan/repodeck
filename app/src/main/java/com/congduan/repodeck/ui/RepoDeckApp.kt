@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.data.*
@@ -95,7 +97,7 @@ fun RepoDeckApp(vm: DeckViewModel) {
             ) { inner ->
                 Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.TopCenter) {
                     val d = s.detail
-                    if (d != null) DetailScreen(d, s.account != null, vm,
+                    if (d != null) DetailScreen(d, s.account, vm,
                         Modifier.widthIn(max = 1000.dp).fillMaxWidth())
                     else HomeScreen(s, vm, Modifier.widthIn(max = 1000.dp).fillMaxWidth())
                 }
@@ -465,7 +467,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.1.2 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.2.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -521,11 +523,26 @@ private fun MoreButton(loading: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, modifier: Modifier) {
+private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modifier: Modifier) {
     val context = LocalContext.current
+    val signedIn = account != null
+    var readmeEdit by remember { mutableStateOf(false) }
+    var fileEdit by remember { mutableStateOf(false) }
+
     if (d.selectedWork != null || d.selectedRelease != null) {
         val work = d.selectedWork
         val release = d.selectedRelease
+        var workEdit by remember(work?.number) { mutableStateOf(false) }
+        var commentEdit by remember(work?.number) { mutableStateOf<WorkComment?>(null) }
+        var commentText by remember(work?.number) { mutableStateOf("") }
+        if (work != null && workEdit) WorkEditDialog(work, d.writeBusy,
+            onDismiss = { workEdit = false },
+            onSave = { title, body -> workEdit = false; vm.editWork(work.number, work.pullRequest != null, title, body) })
+        commentEdit?.let { target ->
+            if (work != null) TextBodyDialog("Edit comment", target.body.orEmpty(), d.writeBusy,
+                onDismiss = { commentEdit = null },
+                onSave = { body -> commentEdit = null; vm.editComment(work.number, target.id, body) })
+        }
         LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
@@ -535,10 +552,75 @@ private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, m
             }
             item { OutlinedButton(onClick = { openGitHub(context, work?.htmlUrl ?: release?.htmlUrl) },
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
+            d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
+            d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
             item { ReadingCard(work?.body ?: release?.body ?: "No description provided.") }
+            if (work != null) {
+                if (signedIn) {
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { workEdit = true }, enabled = !d.writeBusy, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
+                                Text("Edit", Modifier.padding(start = 6.dp))
+                            }
+                            OutlinedButton(onClick = {
+                                vm.setWorkState(work.number, work.pullRequest != null, if (work.state == "open") "closed" else "open")
+                            }, enabled = !d.writeBusy, modifier = Modifier.weight(1f)) {
+                                Text(if (work.state == "open") "Close" else "Reopen")
+                            }
+                        }
+                    }
+                }
+                item { Text("Comments", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                if (d.commentsLoading && d.comments.isEmpty()) item { LoadingPanel() }
+                items(d.comments, key = { it.id }) { c ->
+                    CommentCard(c, mine = account != null && c.user?.login != null && c.user?.login == account.login,
+                        busy = d.writeBusy, onEdit = { commentEdit = c }, onDelete = { vm.deleteComment(work.number, c.id) })
+                }
+                if (!d.commentsLoading && d.comments.isEmpty()) item {
+                    Text("No comments yet.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (d.commentsNext) item { MoreButton(d.commentsLoading) { vm.loadComments(work.number, append = true) } }
+                if (signedIn) item {
+                    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(value = commentText, onValueChange = { commentText = it },
+                                label = { Text("Write a comment") }, minLines = 3, enabled = !d.writeBusy,
+                                modifier = Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Button(enabled = commentText.isNotBlank() && !d.writeBusy, onClick = {
+                                    val body = commentText
+                                    commentText = ""
+                                    vm.postComment(work.number, body)
+                                }) {
+                                    if (d.writeBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Text("Comment")
+                                }
+                            }
+                        }
+                    }
+                } else item {
+                    Text("Sign in to comment or edit this item.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         return
     }
+
+    if (readmeEdit && d.readme != null) FileEditDialog(
+        title = "Edit README", initial = d.readme.orEmpty(), mono = false, busy = d.writeBusy,
+        placeholderMessage = "Update ${d.readmePath ?: "README.md"}",
+        onDismiss = { readmeEdit = false },
+        onSave = { content, message -> readmeEdit = false; vm.saveReadme(content, message) })
+    if (fileEdit && d.fileText != null) FileEditDialog(
+        title = "Edit ${d.file?.name ?: "file"}", initial = d.fileText.orEmpty(), mono = true, busy = d.writeBusy,
+        placeholderMessage = "Update ${d.file?.path.orEmpty()}",
+        onDismiss = { fileEdit = false },
+        onSave = { content, message -> fileEdit = false; vm.saveFile(content, message) })
+
     Column(modifier.fillMaxHeight()) {
         ScrollableTabRow(selectedTabIndex = d.tab.ordinal,
             containerColor = MaterialTheme.colorScheme.background, edgePadding = 12.dp) {
@@ -548,11 +630,22 @@ private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, m
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (d.error != null) item { ErrorPanel(d.error, vm::refreshDetail) }
+            d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
+            d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
             when (d.tab) {
                 DetailTab.Overview -> {
                     item { RepositoryOverview(d, signedIn, vm) }
                     item {
-                        Text("README", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("README", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f))
+                            if (signedIn && d.readme != null && d.readmeSha != null) {
+                                TextButton(onClick = { readmeEdit = true }, enabled = !d.writeBusy) {
+                                    Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
+                                    Text("Edit", Modifier.padding(start = 4.dp))
+                                }
+                            }
+                        }
                     }
                     if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
                     else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
@@ -572,19 +665,21 @@ private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, m
                         if (d.loading) item { LoadingPanel() }
                         else if (d.fileText != null) item { CodeCard(d.fileText) }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
+                        if (d.fileText != null && d.file?.sha != null && signedIn) item {
+                            OutlinedButton(onClick = { fileEdit = true }, enabled = !d.writeBusy,
+                                modifier = Modifier.fillMaxWidth()) { Text("Edit file") }
+                        }
                         item {
                             OutlinedButton(onClick = { openGitHub(context, d.file.htmlUrl) },
                                 modifier = Modifier.fillMaxWidth()) { Text("Open file on GitHub") }
                         }
                     } else {
                         if (d.loading) item { LoadingPanel() }
-                        items(d.entries, key = { it.path }) { entry ->
-                            ContentRow(entry) {
-                                if (entry.type == "dir" || entry.type == "file" && entry.size <= GitHubApi.MAX_TEXT_BYTES)
-                                    vm.openEntry(entry)
-                                else openGitHub(context, entry.htmlUrl)
-                            }
-                        }
+                        items(d.entries, key = { it.path }) { entry -> ContentRow(entry) {
+                            if (entry.type == "dir" || entry.type == "file" && entry.size <= GitHubApi.MAX_TEXT_BYTES)
+                                vm.openEntry(entry)
+                            else openGitHub(context, entry.htmlUrl)
+                        } }
                         if (!d.loading && d.error == null && d.entries.isEmpty()) item {
                             EmptyPanel("Empty folder", "No files in this directory.", Icons.Outlined.FolderOpen)
                         }
@@ -630,6 +725,105 @@ private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, m
             }
         }
     }
+}
+
+@Composable
+private fun CommentCard(c: WorkComment, mine: Boolean, busy: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Avatar(c.user, 28)
+                Text(c.user?.login ?: "ghost", fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                if (mine) BadgeTag("You")
+                Text(c.createdAt?.take(10).orEmpty(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true)
+            if (mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
+                TextButton(onClick = onDelete, enabled = !busy) { Text("Delete") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkEditDialog(work: WorkItem, busy: Boolean, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var title by remember { mutableStateOf(work.title) }
+    var body by remember { mutableStateOf(work.body.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Edit #${work.number}") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Description") },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(title.trim(), body) }, enabled = title.isNotBlank() && !busy) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun TextBodyDialog(title: String, initial: String, busy: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Comment") },
+                enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp))
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }, enabled = text.isNotBlank() && !busy) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun FileEditDialog(
+    title: String,
+    initial: String,
+    mono: Boolean,
+    busy: Boolean,
+    placeholderMessage: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    var message by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = message, onValueChange = { message = it },
+                    label = { Text("Commit message") }, placeholder = { Text(placeholderMessage) },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Content") },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
+                    textStyle = TextStyle(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontSize = 13.sp))
+                Text("Commits directly to GitHub on this branch.", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text, message) }, enabled = !busy && text.isNotBlank() && text != initial) {
+                Text("Commit")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
 }
 
 @Composable

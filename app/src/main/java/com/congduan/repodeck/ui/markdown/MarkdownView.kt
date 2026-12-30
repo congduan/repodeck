@@ -58,19 +58,19 @@ import coil.compose.rememberAsyncImagePainter
 
 /** Native Markdown card used for READMEs, issue/PR bodies and release notes. */
 @Composable
-fun MarkdownCard(source: String, modifier: Modifier = Modifier) {
+fun MarkdownCard(source: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val parsed = remember(source) { MarkdownParser.parse(source) }
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        color = scheme.surface,
+        color = if (compact) Color.Transparent else scheme.surface,
         shape = RoundedCornerShape(17.dp),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        border = if (compact) null else BorderStroke(1.dp, scheme.outlineVariant),
     ) {
         SelectionContainer {
             Column(
-                Modifier.fillMaxWidth().padding(17.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                Modifier.fillMaxWidth().padding(if (compact) 0.dp else 17.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 9.dp),
             ) {
                 parsed.blocks.forEach { block -> BlockView(block) }
                 if (parsed.truncated) {

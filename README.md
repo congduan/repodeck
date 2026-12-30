@@ -12,13 +12,14 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.1.2. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.2.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
 - Discover popular repositories and search with GitHub query syntax; sort by stars, forks or updates; paginate results.
 - Browse personal repositories, starred repositories and unread notification threads after signing in.
 - Repository overview with native Markdown rendering — headings, emphasis, lists, task lists, tables, blockquotes, code blocks, links and images — plus default-branch directory browsing and small UTF-8 source files; searchable Issue/PR lists with open/closed filters; release history.
+- Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the default branch (contents API).
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
 - Sign in with a personal access token stored locally with Android Keystore AES/GCM; explicit star/unstar operations verified against the server.
 - Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics.
@@ -54,7 +55,7 @@ The token goes directly to the GitHub REST API, is not logged, and is encrypted 
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, account switching with Room caching, code syntax highlighting and physical-device acceptance.
+See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, account switching with Room caching, code syntax highlighting and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

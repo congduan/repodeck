@@ -23,6 +23,8 @@ data class DetailState(
     val loading: Boolean = false,
     val error: String? = null,
     val readme: String? = null,
+    val readmeSha: String? = null,
+    val readmePath: String? = null,
     val readmeLoaded: Boolean = false,
     val readmeError: String? = null,
     val starred: Boolean? = null,
@@ -38,6 +40,13 @@ data class DetailState(
     val itemState: String = "open",
     val selectedWork: WorkItem? = null,
     val selectedRelease: Release? = null,
+    val comments: List<WorkComment> = emptyList(),
+    val commentsLoading: Boolean = false,
+    val commentsNext: Boolean = false,
+    val commentsPage: Int = 1,
+    val writeBusy: Boolean = false,
+    val writeError: String? = null,
+    val writeNotice: String? = null,
 )
 
 data class DeckState(
@@ -66,6 +75,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private var detailJob: Job? = null
     private var starJob: Job? = null
     private var authJob: Job? = null
+    private var writeJob: Job? = null
+    private var commentJob: Job? = null
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
 
@@ -101,7 +112,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             if (persist) withContext(Dispatchers.IO) { store.write(candidate) }
             sessionEpoch++
             token = candidate
-            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel()
+            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, detail = null,
                 repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
             fetchList()
@@ -113,7 +124,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         if (state.value.authenticating) return
-        authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel()
+        authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel()
         sessionEpoch++
         token = null
         mutable.value = DeckState(destination = Destination.Account, authenticating = true)
@@ -199,7 +210,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeRepo() {
-        detailJob?.cancel(); starJob?.cancel()
+        detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel()
         mutable.update { it.copy(detail = null) }
     }
 
@@ -207,7 +218,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         if (state.value.detail?.starBusy == true) return
         mutable.update { s -> s.copy(detail = s.detail?.copy(tab = tab, path = "", file = null,
             fileText = null, entries = emptyList(), work = emptyList(), releases = emptyList(), page = 1,
-            hasNext = false, selectedWork = null, selectedRelease = null, error = null)) }
+            hasNext = false, selectedWork = null, selectedRelease = null, comments = emptyList(),
+            writeBusy = false, writeError = null, writeNotice = null, error = null)) }
         loadDetail()
     }
 
@@ -230,7 +242,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     fun back(): Boolean {
         val d = state.value.detail ?: return false
         when {
-            d.selectedWork != null -> mutable.update { it.copy(detail = d.copy(selectedWork = null)) }
+            d.selectedWork != null -> {
+                commentJob?.cancel()
+                mutable.update { it.copy(detail = d.copy(selectedWork = null, comments = emptyList(),
+                    commentsLoading = false, commentsPage = 1, commentsNext = false)) }
+            }
             d.selectedRelease != null -> mutable.update { it.copy(detail = d.copy(selectedRelease = null)) }
             d.file != null -> {
                 mutable.update { it.copy(detail = d.copy(file = null, fileText = null, error = null)) }
@@ -247,7 +263,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showWork(item: WorkItem) {
-        mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item)) }
+        mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item,
+            comments = emptyList(), commentsPage = 1, commentsNext = false, commentsLoading = false,
+            writeError = null, writeNotice = null)) }
+        loadComments(item.number, append = false)
     }
 
     fun showRelease(release: Release) {
@@ -274,8 +293,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     DetailTab.Overview -> {
                         val fresh = api.repo(d.repo.owner.login, d.repo.name, auth)
                         var readmeError: String? = null
-                        val readme = try { api.readme(fresh, auth) }
-                        catch (e: CancellationException) { throw e }
+                        var readmeEntry: ContentEntry? = null
+                        val readme = try {
+                            readmeEntry = api.readmeEntry(fresh, auth)
+                            readmeEntry?.let { GitHubApi.decodeText(it) }
+                        } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { readmeError = message(e); null }
                         val star = if (auth != null) {
                             try { api.starred(fresh, auth) }
@@ -283,13 +305,15 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                             catch (_: IOException) { null }
                         } else null;
                         { value: DetailState -> value.copy(repo = fresh, readme = readme,
+                            readmeSha = readmeEntry?.sha, readmePath = readmeEntry?.path,
                             readmeLoaded = true, readmeError = readmeError, starred = star) }
                     }
                     DetailTab.Code -> {
                         val file = d.file
                         if (file != null) {
-                            val content = api.file(d.repo, file, auth);
-                            { value: DetailState -> value.copy(fileText = content) }
+                            val fetched = api.fileEntry(d.repo, file, auth)
+                            val content = GitHubApi.decodeText(fetched);
+                            { value: DetailState -> value.copy(file = fetched, fileText = content) }
                         } else {
                             val entries = api.contents(d.repo, d.path, auth)
                                 .sortedWith(compareBy<ContentEntry> { it.type != "dir" }.thenBy { it.name.lowercase() });
@@ -337,6 +361,165 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 if (epoch == sessionEpoch && state.value.detail?.repo?.id == d.repo.id)
                     mutable.update { it.copy(detail = it.detail?.copy(starBusy = false,
                         starred = null, error = message(e) + " Refresh to verify star state.")) }
+            }
+        }
+    }
+
+    // ---- Editing & comments ----
+
+    private fun launchWrite(notice: String, block: suspend (Repo, String) -> Unit) {
+        val auth = token ?: return
+        val d = state.value.detail ?: return
+        if (d.writeBusy) return
+        val epoch = sessionEpoch
+        val repoId = d.repo.id
+        mutable.update { it.copy(detail = it.detail?.copy(writeBusy = true, writeError = null, writeNotice = null)) }
+        writeJob = viewModelScope.launch {
+            try {
+                block(d.repo, auth)
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId) s.copy(detail = cur.copy(writeBusy = false, writeNotice = notice)) else s
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId) s.copy(detail = cur.copy(writeBusy = false, writeError = message(e))) else s
+                }
+            }
+        }
+    }
+
+    private fun applyWorkUpdate(repoId: Long, updated: WorkItem) {
+        mutable.update { s ->
+            val cur = s.detail ?: return@update s
+            if (cur.repo.id != repoId) return@update s
+            val selected = if (cur.selectedWork?.number == updated.number) {
+                updated.copy(pullRequest = cur.selectedWork.pullRequest)
+            } else cur.selectedWork
+            s.copy(detail = cur.copy(
+                selectedWork = selected,
+                work = cur.work.map {
+                    if (it.number == updated.number) it.copy(title = updated.title, body = updated.body, state = updated.state) else it
+                },
+            ))
+        }
+    }
+
+    fun editWork(number: Int, pull: Boolean, title: String, body: String) {
+        launchWrite("Updated #$number") { repo, auth ->
+            val updated = api.updateWork(repo, pull, number, auth, title = title, body = body)
+            applyWorkUpdate(repo.id, updated)
+        }
+    }
+
+    fun setWorkState(number: Int, pull: Boolean, state: String) {
+        val notice = if (state == "closed") "Closed #$number" else "Reopened #$number"
+        launchWrite(notice) { repo, auth ->
+            val updated = api.updateWork(repo, pull, number, auth, state = state)
+            applyWorkUpdate(repo.id, updated)
+        }
+    }
+
+    fun loadComments(number: Int, append: Boolean = false) {
+        val d = state.value.detail ?: return
+        if (d.commentsLoading && append) return
+        val auth = token
+        val epoch = sessionEpoch
+        val page = if (append) d.commentsPage + 1 else 1
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(commentsLoading = true)) else s
+        }
+        commentJob = viewModelScope.launch {
+            try {
+                val r = api.comments(d.repo, number, auth, page)
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(
+                        comments = ((if (append) cur.comments else emptyList()) + r.items).distinctBy(WorkComment::id),
+                        commentsLoading = false, commentsPage = page, commentsNext = r.hasNext,
+                    )) else s
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(commentsLoading = false, writeError = message(e))) else s
+                }
+            }
+        }
+    }
+
+    fun postComment(number: Int, body: String) {
+        if (body.isBlank()) return
+        launchWrite("Comment posted") { repo, auth ->
+            val c = api.createComment(repo, number, auth, body)
+            mutable.update { s ->
+                val cur = s.detail
+                if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(comments = cur.comments + c)) else s
+            }
+        }
+    }
+
+    fun editComment(number: Int, commentId: Long, body: String) {
+        if (body.isBlank()) return
+        launchWrite("Comment updated") { repo, auth ->
+            val updated = api.updateComment(repo, commentId, auth, body)
+            mutable.update { s ->
+                val cur = s.detail
+                if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(
+                    comments = cur.comments.map { if (it.id == commentId) it.copy(body = updated.body) else it },
+                )) else s
+            }
+        }
+    }
+
+    fun deleteComment(number: Int, commentId: Long) {
+        launchWrite("Comment deleted") { repo, auth ->
+            api.deleteComment(repo, commentId, auth)
+            mutable.update { s ->
+                val cur = s.detail
+                if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(
+                    comments = cur.comments.filterNot { it.id == commentId },
+                )) else s
+            }
+        }
+    }
+
+    fun saveReadme(content: String, message: String) {
+        val d = state.value.detail ?: return
+        val sha = d.readmeSha ?: return
+        val path = d.readmePath ?: "README.md"
+        launchWrite("README updated") { repo, auth ->
+            api.updateFile(repo, path, sha, content, message, auth)
+            val fresh = api.readmeEntry(repo, auth)
+            val text = fresh?.let { GitHubApi.decodeText(it) }
+            mutable.update { s ->
+                val cur = s.detail
+                if (cur?.repo?.id == repo.id) s.copy(detail = cur.copy(
+                    readme = text, readmeSha = fresh?.sha, readmePath = fresh?.path, readmeError = null,
+                )) else s
+            }
+        }
+    }
+
+    fun saveFile(content: String, message: String) {
+        val d = state.value.detail ?: return
+        val entry = d.file ?: return
+        val sha = entry.sha ?: return
+        launchWrite("File updated") { repo, auth ->
+            api.updateFile(repo, entry.path, sha, content, message, auth)
+            val fresh = api.fileEntry(repo, entry, auth)
+            val text = GitHubApi.decodeText(fresh)
+            mutable.update { s ->
+                val cur = s.detail
+                if (cur?.repo?.id == repo.id && cur.file?.path == entry.path) s.copy(detail = cur.copy(
+                    file = fresh, fileText = text,
+                )) else s
             }
         }
     }

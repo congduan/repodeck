@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Editing issue/PR title, description and open/closed state with the real PATCH endpoints.
+- Comment threads: read comments anonymously, post a comment, edit or delete your own comments.
+- File and README editing: commit UTF-8 text to the default branch through the contents API, with explicit sha and commit message.
+
+### Changed
+- Request layer supports JSON bodies for POST/PUT/PATCH and reports 409/422 conflicts clearly.
+- Sign-in and README document the write scopes editing requires.
+
+### Known limitations
+- No branch selection yet: commits go to the repository default branch.
+- No image/binary editing or new-file creation.
+
 ## [0.1.2] - 2026-12-31
 
 ### Fixed

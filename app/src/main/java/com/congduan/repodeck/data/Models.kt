@@ -59,6 +59,17 @@ data class ContentEntry(
     val size: Long = 0,
     val encoding: String? = null,
     val content: String? = null,
+    val sha: String? = null,
+    @SerialName("html_url") val htmlUrl: String? = null,
+)
+
+@Serializable
+data class WorkComment(
+    val id: Long,
+    val body: String? = null,
+    val user: User? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("html_url") val htmlUrl: String? = null,
 )
 
