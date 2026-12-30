@@ -16,6 +16,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -153,7 +157,7 @@ private fun DetailHeader(d: DetailState, vm: DeckViewModel) {
                 Icon(Icons.Outlined.Refresh, contentDescription = "Refresh repository")
             }
             IconButton(onClick = { openGitHub(context, d.repo.htmlUrl) }) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = "Open repository on GitHub")
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "Open repository on GitHub")
             }
         },
     )
@@ -262,7 +266,7 @@ private fun SearchArea(s: DeckState, vm: DeckViewModel) {
         leadingIcon = { Icon(Icons.Outlined.Search, null) },
         trailingIcon = {
             IconButton(onClick = { focus.clearFocus(); vm.search(input) }) {
-                Icon(Icons.Outlined.ArrowForward, contentDescription = "Search")
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Search")
             }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -313,7 +317,7 @@ private fun RepoCard(repo: Repo, onClick: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(15.dp), verticalAlignment = Alignment.CenterVertically) {
                 repo.language?.let { Language(it) }
                 Stat(Icons.Outlined.StarBorder, compact(repo.stars), "stars")
-                Stat(Icons.Outlined.CallSplit, compact(repo.forks), "forks")
+                Stat(Icons.AutoMirrored.Outlined.CallSplit, compact(repo.forks), "forks")
                 if (repo.archived) BadgeTag("Archived")
             }
         }
@@ -367,7 +371,7 @@ private fun InboxCard(item: InboxItem, onClick: () -> Unit) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top) {
-            Icon(if (item.subject.type == "PullRequest") Icons.Outlined.CallSplit else Icons.Outlined.NotificationsNone,
+            Icon(if (item.subject.type == "PullRequest") Icons.AutoMirrored.Outlined.CallSplit else Icons.Outlined.NotificationsNone,
                 contentDescription = item.subject.type, tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(item.repository.fullName, style = MaterialTheme.typography.labelMedium,
@@ -441,7 +445,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                         }
                         TextButton(onClick = { openGitHub(context, "https://github.com/settings/tokens") }) {
                             Text("Manage tokens on GitHub")
-                            Icon(Icons.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(16.dp))
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(16.dp))
                         }
                         s.authError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
@@ -556,7 +560,7 @@ private fun DetailScreen(d: DetailState, signedIn: Boolean, vm: DeckViewModel, m
                 DetailTab.Code -> {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.CallSplit, "Default branch", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Outlined.CallSplit, "Default branch", tint = MaterialTheme.colorScheme.primary)
                             Text(d.repo.defaultBranch, fontWeight = FontWeight.SemiBold)
                             if (d.path.isNotEmpty() || d.file != null) TextButton(onClick = { vm.back() }) { Text("Up") }
                         }
@@ -711,7 +715,7 @@ private fun ContentRow(entry: ContentEntry, onClick: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(13.dp)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(if (entry.type == "dir") Icons.Outlined.FolderOpen else Icons.Outlined.InsertDriveFile,
+            Icon(if (entry.type == "dir") Icons.Outlined.FolderOpen else Icons.AutoMirrored.Outlined.InsertDriveFile,
                 contentDescription = entry.type, tint = MaterialTheme.colorScheme.primary)
             Text(entry.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (entry.type == "file") Text(sizeLabel(entry.size), style = MaterialTheme.typography.labelSmall)
@@ -750,7 +754,7 @@ private fun WorkCard(item: WorkItem, pull: Boolean, onClick: () -> Unit) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top) {
-            Icon(if (pull) Icons.Outlined.CallSplit else Icons.Outlined.RadioButtonChecked,
+            Icon(if (pull) Icons.AutoMirrored.Outlined.CallSplit else Icons.Outlined.RadioButtonChecked,
                 contentDescription = if (pull) "Pull request" else "Issue",
                 tint = if (item.state == "open") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
