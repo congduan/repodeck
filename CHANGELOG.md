@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Markdown parser unit tests covering inline formatting, code blocks, lists, tables, quotes, image badges, HTML/front-matter handling, reference links, unsafe scheme rejection and truncation.
 
 ### Changed
+- Release builds enable minification and resource shrinking with the debug signing key, producing a ~1.5 MB preview APK.
 - Markdown preview safety: HTML tags/comments are stripped, scripts/unsafe schemes are never linked, images load directly over HTTPS.
 
 ## [0.1.0] - 2026-12-31

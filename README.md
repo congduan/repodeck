@@ -26,7 +26,7 @@
 
 ## Download & build
 
-Grab the latest debug APK from [Releases](https://github.com/congduan/repodeck/releases) (debug-signed preview; not for production distribution).
+Grab the latest preview APK from [Releases](https://github.com/congduan/repodeck/releases) (minified, signed with the Android debug key; not for production distribution).
 
 Requirements: JDK 17, Android SDK platform 35 + build-tools 35.0.0, Gradle wrapper 8.9.
 

@@ -26,7 +26,7 @@
 
 ## 下载与构建
 
-在 [Releases](https://github.com/congduan/repodeck/releases) 下载最新调试 APK（debug 签名预览版，不用于生产分发）。
+在 [Releases](https://github.com/congduan/repodeck/releases) 下载最新预览 APK（已压缩优化，使用 Android debug 密钥签名，不用于生产分发）。
 
 环境要求：JDK 17、Android SDK platform 35 与 build-tools 35.0.0、Gradle wrapper 8.9。
 
