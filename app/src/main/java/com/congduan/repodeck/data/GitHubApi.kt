@@ -121,6 +121,30 @@ class GitHubApi internal constructor(
         return Page(json.decodeFromString<SearchResponse>(result.body).items, result.next && page < 34)
     }
 
+    suspend fun updateProfile(
+        token: String,
+        name: String,
+        bio: String,
+        company: String,
+        location: String,
+        blog: String,
+    ): User {
+        val payload = buildJsonObject {
+            put("name", name)
+            put("bio", bio)
+            put("company", company)
+            put("location", location)
+            put("blog", blog)
+        }.toString()
+        val r = request(listOf("user"), token, method = "PATCH", body = payload)
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun workItem(repo: Repo, number: Int, token: String?): WorkItem {
+        val r = request(repoPath(repo.owner.login, repo.name, "issues", number.toString()), token)
+        return json.decodeFromString(r.body)
+    }
+
     suspend fun account(token: String): User =
         json.decodeFromString(request(listOf("user"), token).body)
 

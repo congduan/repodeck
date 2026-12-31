@@ -1,6 +1,7 @@
 package com.congduan.repodeck.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.congduan.repodeck.data.*
@@ -62,6 +63,26 @@ data class DetailState(
     val editingDisabled: Boolean get() = ref != null && refKind == RefKind.Tag
 }
 
+private data class DetailSnapshot(
+    val path: String = "",
+    val entries: List<ContentEntry> = emptyList(),
+    val file: ContentEntry? = null,
+    val fileText: String? = null,
+    val work: List<WorkItem> = emptyList(),
+    val releases: List<Release> = emptyList(),
+    val page: Int = 1,
+    val hasNext: Boolean = false,
+)
+
+private data class ListSnapshot(
+    val repos: List<Repo> = emptyList(),
+    val inbox: List<InboxItem> = emptyList(),
+    val page: Int = 1,
+    val hasNext: Boolean = false,
+    val query: String = "",
+    val sort: String = "stars",
+)
+
 data class DeckState(
     val destination: Destination = Destination.Discover,
     val query: String = "",
@@ -69,6 +90,9 @@ data class DeckState(
     val account: User? = null,
     val authenticating: Boolean = false,
     val authError: String? = null,
+    val profileBusy: Boolean = false,
+    val profileError: String? = null,
+    val profileNotice: String? = null,
     val repos: List<Repo> = emptyList(),
     val inbox: List<InboxItem> = emptyList(),
     val page: Int = 1,
@@ -90,6 +114,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private var authJob: Job? = null
     private var writeJob: Job? = null
     private var commentJob: Job? = null
+    private val detailCache = mutableMapOf<String, DetailSnapshot>()
+    private val listCache = mutableMapOf<Destination, ListSnapshot>()
     private var refsJob: Job? = null
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
@@ -126,6 +152,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             if (persist) withContext(Dispatchers.IO) { store.write(candidate) }
             sessionEpoch++
             token = candidate
+            detailCache.clear(); listCache.clear()
             listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, detail = null,
                 repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
@@ -141,6 +168,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
         sessionEpoch++
         token = null
+        detailCache.clear(); listCache.clear()
         mutable.value = DeckState(destination = Destination.Account, authenticating = true)
         // Block reconnect until deletion completes to avoid a clear/write race.
         authJob = viewModelScope.launch {
@@ -151,23 +179,44 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun go(destination: Destination) {
+        val current = state.value
+        if (current.destination == destination && current.detail == null && current.loading) return
         listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
-        mutable.update { it.copy(destination = destination, detail = null, repos = emptyList(),
-            inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
-        fetchList()
+        if (current.destination != Destination.Account) {
+            listCache[current.destination] = ListSnapshot(current.repos, current.inbox, current.page,
+                current.hasNext, current.query, current.sort)
+        }
+        detailCache.clear()
+        val cached = if (destination == Destination.Account) null else listCache[destination]
+        mutable.update {
+            it.copy(destination = destination, detail = null,
+                repos = cached?.repos ?: emptyList(),
+                inbox = cached?.inbox ?: emptyList(),
+                page = cached?.page ?: 1,
+                hasNext = cached?.hasNext ?: false,
+                query = cached?.query ?: it.query,
+                sort = cached?.sort ?: it.sort,
+                loading = false, error = null)
+        }
+        if (cached == null || destination == Destination.Account) fetchList()
     }
 
     fun search(query: String) {
+        listCache.remove(Destination.Discover)
         mutable.update { it.copy(query = query.trim(), destination = Destination.Discover, detail = null) }
         fetchList()
     }
 
     fun changeSort(sort: String) {
+        listCache.remove(Destination.Discover)
         mutable.update { it.copy(sort = sort) }
         fetchList()
     }
 
-    fun refresh() = fetchList()
+    fun refresh() {
+        listCache.remove(state.value.destination)
+        fetchList()
+    }
     fun loadMore() {
         val s = state.value
         if (s.hasNext && !s.loading) fetchList(append = true)
@@ -217,26 +266,51 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun snapshotOf(d: DetailState) = DetailSnapshot(d.path, d.entries, d.file, d.fileText,
+        d.work, d.releases, d.page, d.hasNext)
+
+    private fun detailKey(
+        d: DetailState,
+        tab: DetailTab = d.tab,
+        itemState: String = d.itemState,
+        path: String = d.path,
+        filePath: String = d.file?.path ?: "",
+    ): String = "${d.repo.id}|${d.ref ?: ""}|${d.refKind}|${tab.name}|$itemState|$path|$filePath"
+
+    private fun savedSnapshot(d: DetailState) {
+        detailCache[detailKey(d)] = snapshotOf(d)
+    }
+
     fun openRepo(repo: Repo) {
         detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
+        detailCache.clear()
         mutable.update { it.copy(detail = DetailState(repo)) }
         loadDetail()
     }
 
     fun closeRepo() {
         detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        detailCache.clear()
         mutable.update { it.copy(detail = null) }
     }
 
     fun selectDetailTab(tab: DetailTab) {
-        if (state.value.detail?.starBusy == true) return
+        val cur = state.value.detail ?: return
+        if (cur.starBusy || cur.tab == tab) return
         refsJob?.cancel()
-        mutable.update { s -> s.copy(detail = s.detail?.copy(tab = tab, path = "", file = null,
-            fileText = null, entries = emptyList(), work = emptyList(), releases = emptyList(), page = 1,
-            hasNext = false, selectedWork = null, selectedRelease = null, comments = emptyList(),
-            writeBusy = false, writeError = null, writeNotice = null, error = null, refsOpen = false,
-            refsLoading = false)) }
-        loadDetail()
+        savedSnapshot(cur)
+        val cached = detailCache[detailKey(cur, tab = tab)]
+        mutable.update { s -> s.copy(detail = s.detail?.copy(
+            tab = tab,
+            selectedWork = null, selectedRelease = null, comments = emptyList(),
+            writeBusy = false, writeError = null, writeNotice = null, error = null,
+            refsOpen = false, refsLoading = false, loading = false,
+            path = cached?.path ?: "", entries = cached?.entries ?: emptyList(),
+            file = cached?.file, fileText = cached?.fileText,
+            work = cached?.work ?: emptyList(), releases = cached?.releases ?: emptyList(),
+            page = cached?.page ?: 1, hasNext = cached?.hasNext ?: false,
+        )) }
+        if (cached == null) loadDetail()
     }
 
     fun openRefPicker() {
@@ -314,19 +388,29 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectWorkState(filter: String) {
-        mutable.update { it.copy(detail = it.detail?.copy(itemState = filter, work = emptyList(),
-            page = 1, hasNext = false, selectedWork = null)) }
-        loadDetail()
+        val cur = state.value.detail ?: return
+        if (cur.itemState == filter) return
+        savedSnapshot(cur)
+        val cached = detailCache[detailKey(cur, itemState = filter)]
+        mutable.update { it.copy(detail = it.detail?.copy(itemState = filter,
+            work = cached?.work ?: emptyList(), page = cached?.page ?: 1,
+            hasNext = cached?.hasNext ?: false, selectedWork = null, loading = false, error = null)) }
+        if (cached == null) loadDetail()
     }
 
     fun openEntry(entry: ContentEntry) {
-        if (entry.type == "dir") {
-            mutable.update { it.copy(detail = it.detail?.copy(path = entry.path, file = null,
-                fileText = null, entries = emptyList())) }
-        } else if (entry.type == "file") {
-            mutable.update { it.copy(detail = it.detail?.copy(file = entry, fileText = null)) }
-        } else return
-        loadDetail()
+        val cur = state.value.detail ?: return
+        if (entry.type != "dir" && entry.type != "file") return
+        savedSnapshot(cur)
+        val nextPath = if (entry.type == "dir") entry.path else cur.path
+        val nextFile = if (entry.type == "file") entry else null
+        val cached = detailCache[detailKey(cur, path = nextPath, filePath = nextFile?.path ?: "")]
+        mutable.update { it.copy(detail = it.detail?.copy(
+            path = nextPath, file = nextFile,
+            fileText = cached?.fileText, entries = cached?.entries ?: emptyList(),
+            loading = false, error = null,
+        )) }
+        if (cached == null) loadDetail()
     }
 
     fun back(): Boolean {
@@ -339,13 +423,19 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             }
             d.selectedRelease != null -> mutable.update { it.copy(detail = d.copy(selectedRelease = null)) }
             d.file != null -> {
-                mutable.update { it.copy(detail = d.copy(file = null, fileText = null, error = null)) }
-                loadDetail()
+                savedSnapshot(d)
+                val cached = detailCache[detailKey(d, filePath = "")]
+                mutable.update { it.copy(detail = d.copy(file = null, fileText = cached?.fileText,
+                    entries = cached?.entries ?: emptyList(), error = null)) }
+                if (cached == null) loadDetail()
             }
             d.tab == DetailTab.Code && d.path.isNotEmpty() -> {
-                mutable.update { it.copy(detail = d.copy(path = d.path.substringBeforeLast('/', ""),
-                    entries = emptyList())) }
-                loadDetail()
+                savedSnapshot(d)
+                val parent = d.path.substringBeforeLast('/', "")
+                val cached = detailCache[detailKey(d, path = parent, filePath = "")]
+                mutable.update { it.copy(detail = d.copy(path = parent,
+                    entries = cached?.entries ?: emptyList(), file = null, fileText = null)) }
+                if (cached == null) loadDetail()
             }
             else -> closeRepo()
         }
@@ -363,7 +453,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(detail = it.detail?.copy(selectedRelease = release)) }
     }
 
-    fun refreshDetail() = loadDetail()
+    fun refreshDetail() {
+        state.value.detail?.let { detailCache.remove(detailKey(it)) }
+        loadDetail()
+    }
     fun loadMoreDetail() {
         val d = state.value.detail ?: return
         if (d.hasNext && !d.loading) loadDetail(append = true)
@@ -423,6 +516,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (epoch == sessionEpoch && state.value.detail?.repo?.id == d.repo.id) {
                     mutable.update { s -> s.copy(detail = s.detail?.let(transform)?.copy(loading = false)) }
+                    state.value.detail?.takeIf { it.repo.id == d.repo.id && it.tab == d.tab }?.let { savedSnapshot(it) }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -632,5 +726,108 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 )) else s
             }
         }
+    }
+
+    // ---- Profile editing ----
+
+    fun saveProfile(name: String, bio: String, company: String, location: String, blog: String) {
+        val auth = token ?: return
+        if (state.value.profileBusy) return
+        val epoch = sessionEpoch
+        mutable.update { it.copy(profileBusy = true, profileError = null, profileNotice = null) }
+        authJob = viewModelScope.launch {
+            try {
+                val updated = api.updateProfile(auth, name.trim(), bio.trim(), company.trim(), location.trim(), blog.trim())
+                if (epoch == sessionEpoch) mutable.update {
+                    it.copy(account = updated, profileBusy = false, profileNotice = "Profile updated")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update {
+                    it.copy(profileBusy = false, profileError = message(e))
+                }
+            }
+        }
+    }
+
+    // ---- In-app link navigation ----
+
+    /** Opens github.com repository links inside the app. Returns false for external or unknown URLs. */
+    fun openInternalLink(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "github.com" && host != "www.github.com") return false
+        val segs = uri.pathSegments.filter { it.isNotBlank() }
+        if (segs.size < 2) return false
+        val reserved = setOf(
+            "features", "topics", "collections", "explore", "search", "settings", "notifications",
+            "issues", "pulls", "marketplace", "sponsors", "login", "join", "about", "pricing",
+            "security", "enterprise", "organizations", "codespaces", "new", "orgs", "apps",
+        )
+        if (segs[0].lowercase() in reserved) return false
+        val owner = segs[0]
+        val name = segs[1].removeSuffix(".git")
+        val kind = segs.getOrNull(2)?.lowercase()
+        val auth = token
+        val epoch = sessionEpoch
+        viewModelScope.launch {
+            try {
+                val repo = api.repo(owner, name, auth)
+                if (epoch != sessionEpoch) return@launch
+                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                detailCache.clear()
+                when (kind) {
+                    "issues", "pull", "pulls" -> {
+                        val number = segs.getOrNull(3)?.toIntOrNull()
+                        val item = number?.let {
+                            try { api.workItem(repo, it, auth) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { null }
+                        }
+                        val pull = kind != "issues" || item?.pullRequest != null
+                        mutable.update { s -> s.copy(error = null, detail = DetailState(
+                            repo = repo,
+                            tab = if (pull) DetailTab.Pulls else DetailTab.Issues,
+                            itemState = "all",
+                            selectedWork = item,
+                            loading = item == null,
+                        )) }
+                        if (item != null) loadComments(item.number) else loadDetail()
+                    }
+                    "blob", "tree" -> {
+                        val ref = segs.getOrNull(3)
+                        val path = segs.drop(4).joinToString("/")
+                        mutable.update { s -> s.copy(error = null, detail = DetailState(
+                            repo = repo,
+                            tab = DetailTab.Code,
+                            ref = ref,
+                            refKind = RefKind.Branch,
+                            path = if (kind == "tree") path else path.substringBeforeLast('/', ""),
+                            file = if (kind == "blob" && path.isNotEmpty()) {
+                                ContentEntry(name = path.substringAfterLast('/'), path = path, type = "file", size = 0)
+                            } else null,
+                            loading = true,
+                        )) }
+                        loadDetail()
+                    }
+                    "releases" -> {
+                        mutable.update { s -> s.copy(error = null, detail = DetailState(
+                            repo = repo, tab = DetailTab.Releases, loading = true,
+                        )) }
+                        loadDetail()
+                    }
+                    else -> {
+                        mutable.update { s -> s.copy(error = null, detail = DetailState(repo = repo)) }
+                        loadDetail()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { it.copy(error = message(e)) }
+            }
+        }
+        return true
     }
 }

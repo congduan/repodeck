@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+### Added
+- Swipe left/right on repository detail to move between Overview, Code, Issues, PRs and Releases.
+- Edit GitHub profile (name, bio, company, location, website) from the Account screen; requires a classic token with the `user` scope.
+- GitHub repository, issue/PR and file links open inside the app; external links still open the browser.
+- In-memory session cache for home lists and repository detail tabs: switching tabs or pages restores the previous data without re-fetching; explicit refresh invalidates it.
+
+### Fixed
+- Markdown: relative images and links now resolve against the repository ref (and linked badges render), while relative links without a base render their label instead of raw markup.
+- Write feedback stays scoped to the selected ref.
+
+### Changed
+- Removed the large Discover hero placeholder block; the search field now sits at the top of the screen.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added

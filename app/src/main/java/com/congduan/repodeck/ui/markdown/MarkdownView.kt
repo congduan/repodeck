@@ -33,7 +33,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontFamily
@@ -56,11 +59,22 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 
+/** Optional handler so host screens can intercept links for in-app navigation. */
+internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /** Native Markdown card used for READMEs, issue/PR bodies and release notes. */
 @Composable
-fun MarkdownCard(source: String, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val parsed = remember(source) { MarkdownParser.parse(source) }
+fun MarkdownCard(
+    source: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    linkBase: String? = null,
+    imageBase: String? = null,
+    onLinkClick: ((String) -> Unit)? = null,
+) {
+    val parsed = remember(source, linkBase, imageBase) { MarkdownParser.parse(source, linkBase = linkBase, imageBase = imageBase) }
     val scheme = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalMarkdownLinkHandler provides onLinkClick) {
     Surface(
         modifier = modifier,
         color = if (compact) Color.Transparent else scheme.surface,
@@ -82,6 +96,7 @@ fun MarkdownCard(source: String, modifier: Modifier = Modifier, compact: Boolean
                 }
             }
         }
+    }
     }
 }
 
@@ -251,6 +266,7 @@ private fun tableWidths(table: MdBlock.Table): List<Dp> =
 @Composable
 private fun MarkdownImage(image: MdImage) {
     val uriHandler = LocalUriHandler.current
+    val handler = LocalMarkdownLinkHandler.current
     val painter = rememberAsyncImagePainter(model = image.url)
     val state = painter.state
     val intrinsic = (state as? AsyncImagePainter.State.Success)?.painter?.intrinsicSize
@@ -263,7 +279,9 @@ private fun MarkdownImage(image: MdImage) {
     val target = image.link
     val base = Modifier
         .clip(RoundedCornerShape(6.dp))
-        .then(if (target != null) Modifier.clickable { uriHandler.openUri(target) } else Modifier)
+        .then(if (target != null) Modifier.clickable {
+            if (handler != null) handler(target) else uriHandler.openUri(target)
+        } else Modifier)
 
     when {
         state is AsyncImagePainter.State.Error -> Box(
@@ -302,6 +320,7 @@ private fun inlineText(inline: List<MdInline>): AnnotatedString {
     val scheme = MaterialTheme.colorScheme
     val codeBg = scheme.surfaceVariant
     val linkColor = scheme.primary
+    val handler = LocalMarkdownLinkHandler.current
     val builder = AnnotatedString.Builder()
     inline.forEach { node ->
         when (node) {
@@ -325,6 +344,9 @@ private fun inlineText(inline: List<MdInline>): AnnotatedString {
                     val link = LinkAnnotation.Url(
                         url = node.url!!,
                         styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                        linkInteractionListener = handler?.let { h ->
+                            LinkInteractionListener { h(node.url) }
+                        },
                     )
                     builder.withLink(link) {
                         withStyle(span) { append(node.text) }
@@ -339,6 +361,9 @@ private fun inlineText(inline: List<MdInline>): AnnotatedString {
                 val link = LinkAnnotation.Url(
                     url = target,
                     styles = TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                    linkInteractionListener = handler?.let { h ->
+                        LinkInteractionListener { h(target) }
+                    },
                 )
                 builder.withLink(link) {
                     withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) {

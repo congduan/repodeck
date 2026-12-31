@@ -49,18 +49,42 @@ data class ParsedMarkdown(val blocks: List<MdBlock>, val truncated: Boolean)
 object MarkdownParser {
     const val DEFAULT_MAX_CHARS = 24_000
 
-    fun parse(source: String, maxChars: Int = DEFAULT_MAX_CHARS): ParsedMarkdown {
+    fun parse(
+        source: String,
+        maxChars: Int = DEFAULT_MAX_CHARS,
+        linkBase: String? = null,
+        imageBase: String? = null,
+    ): ParsedMarkdown {
         val normalized = source.replace("\r\n", "\n").replace('\r', '\n').trimStart('\uFEFF')
         val truncated = normalized.length > maxChars
         val slice = if (truncated) normalized.take(maxChars) else normalized
-        val ctx = ParseContext()
+        val ctx = ParseContext(linkBase, imageBase)
         val lines = preprocess(slice, ctx)
         return ParsedMarkdown(BlockParser(ctx).parse(lines), truncated)
     }
 }
 
-internal class ParseContext {
+internal class ParseContext(val linkBase: String? = null, val imageBase: String? = null) {
     val links = mutableMapOf<String, String>()
+}
+
+/** Resolves absolute and relative URLs against a base; rejects script/data schemes. */
+internal fun resolveUrl(raw: String, base: String?, image: Boolean = false): String? {
+    val dest = raw.trim().trim('<', '>').trim()
+    if (dest.isEmpty()) return null
+    cleanUrl(dest)?.let { return it }
+    val lower = dest.lowercase()
+    if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")) return null
+    if (dest.startsWith("//")) return cleanUrl("https:$dest")
+    val b = base ?: return null
+    val path = dest.substringBefore('#').removePrefix("./").removePrefix("/")
+    val fragment = if (dest.contains('#')) "#" + dest.substringAfter('#') else ""
+    return if (path.isEmpty()) b + fragment else "${b.trimEnd('/')}/$path$fragment"
+}
+
+internal fun isDangerousUrl(raw: String): Boolean {
+    val lower = raw.trim().trim('<', '>').lowercase()
+    return lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")
 }
 
 fun cleanUrl(raw: String): String? {
@@ -407,10 +431,15 @@ private class InlineParser(private val ctx: ParseContext) {
 
                 c == '!' && i + 1 < n && text[i + 1] == '[' -> {
                     val link = parseLinkAt(text, i + 1)
-                    val safe = link?.let { cleanUrl(it.destination) }
+                    val safe = link?.let { resolveUrl(it.destination, ctx.imageBase, image = true) }
                     if (link != null && safe != null) {
                         flush()
                         out += MdInline.Image(plainText(link.label).ifBlank { "image" }, safe, link = url)
+                        i = link.end
+                    } else if (link != null && !isDangerousUrl(link.destination)) {
+                        // Relative image without a base: show its alt text instead of raw markup.
+                        flush()
+                        sb.append(plainText(link.label).ifBlank { "image" })
                         i = link.end
                     } else {
                         sb.append(c)
@@ -420,12 +449,12 @@ private class InlineParser(private val ctx: ParseContext) {
 
                 c == '[' -> {
                     val link = parseLinkAt(text, i)
-                    val dest = link?.let { cleanUrl(it.destination) }
+                    val dest = link?.let { resolveUrl(it.destination, ctx.linkBase) }
                     if (link != null && dest != null) {
                         flush()
                         val imageOnly = IMAGE_INLINE_RE.matchEntire(link.label.trim())
                         if (imageOnly != null) {
-                            val imgUrl = cleanUrl(imageOnly.groupValues[2])
+                            val imgUrl = resolveUrl(imageOnly.groupValues[2], ctx.imageBase, image = true)
                             if (imgUrl != null) {
                                 out += MdInline.Image(
                                     imageOnly.groupValues[1].ifBlank { "image" }, imgUrl, link = dest,
@@ -436,6 +465,11 @@ private class InlineParser(private val ctx: ParseContext) {
                         } else {
                             out += parse(link.label, bold, italic, strike, dest)
                         }
+                        i = link.end
+                    } else if (link != null && !isDangerousUrl(link.destination)) {
+                        // Relative link without a base: render its label as plain formatted text.
+                        flush()
+                        out += parse(link.label, bold, italic, strike, url)
                         i = link.end
                     } else {
                         sb.append(c)

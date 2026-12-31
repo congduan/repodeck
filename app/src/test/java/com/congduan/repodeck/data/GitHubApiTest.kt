@@ -310,4 +310,33 @@ class GitHubApiTest {
         assertEquals("/repos/demo/project/issues/2/comments", req.requestUrl!!.encodedPath)
         assertNull(req.getHeader("Authorization"))
     }
+    @Test fun updateProfilePatchesUserWithProvidedFields() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"login":"demo","name":"New Name","bio":"hi","company":"Acme","location":"Wuhan","blog":"https://x.example"}"""))
+        val user = api.updateProfile("test-token", "New Name", "hi", "Acme", "Wuhan", "https://x.example")
+        assertEquals("New Name", user.name)
+        assertEquals("Acme", user.company)
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/user", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"name\":\"New Name\""))
+        assertTrue(body.contains("\"bio\":\"hi\""))
+        assertTrue(body.contains("\"company\":\"Acme\""))
+        assertTrue(body.contains("\"location\":\"Wuhan\""))
+        assertTrue(body.contains("\"blog\":\"https://x.example\""))
+    }
+
+    @Test fun workItemFetchesIssueOrPullByNumber() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":5,"number":12,"title":"Fix","state":"open","html_url":"https://github.com/demo/project/issues/12","pull_request":{}}"""))
+        val item = api.workItem(repo, 12, null)
+        assertEquals(12, item.number)
+        assertNotNull(item.pullRequest)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/issues/12", req.requestUrl!!.encodedPath)
+        assertNull(req.getHeader("Authorization"))
+    }
 }

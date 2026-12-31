@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -203,8 +205,6 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             if (s.destination == Destination.Discover) {
-                DiscoverHero()
-                Spacer(Modifier.height(18.dp))
                 SearchArea(s, vm)
             } else {
                 ScreenHeading(when (s.destination) {
@@ -237,28 +237,6 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
             }
             if (s.hasNext || (s.loading && (s.repos.isNotEmpty() || s.inbox.isNotEmpty())))
                 item { MoreButton(s.loading, vm::loadMore) }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverHero() {
-
-    Surface(shape = RoundedCornerShape(26.dp), color = Color(0xFF153E34), contentColor = Color(0xFFE6FFF1)) {
-        Column(Modifier.fillMaxWidth().padding(23.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF74F4BB)))
-                Text("OPEN SOURCE WORKSPACE", style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFB8F6D9), fontWeight = FontWeight.SemiBold)
-            }
-            Text("Build. Explore. Collaborate.", style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold)
-            Text("Discover real repositories, read source, follow issues and pull requests.", color = Color(0xFFC0E0CE),
-                style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Code, null, tint = Color(0xFFB8F6D9), modifier = Modifier.size(18.dp))
-                Text("Live GitHub API", style = MaterialTheme.typography.labelMedium, color = Color(0xFFB8F6D9))
-            }
         }
     }
 }
@@ -397,7 +375,14 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
     var input by remember { mutableStateOf("") }
     val context = LocalContext.current
     var confirmSignOut by remember { mutableStateOf(false) }
+    var editProfile by remember { mutableStateOf(false) }
     val account = s.account
+    if (editProfile && account != null) ProfileEditDialog(account, s.profileBusy, s.profileError,
+        onDismiss = { editProfile = false },
+        onSave = { name, bio, company, location, blog ->
+            editProfile = false
+            vm.saveProfile(name, bio, company, location, blog)
+        })
     if (confirmSignOut) AlertDialog(
         onDismissRequest = { confirmSignOut = false },
         title = { Text("Sign out?") },
@@ -420,7 +405,17 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                             }
                             BadgeTag("Connected")
                         }
-                        account.bio?.let { Text(it) }
+                        account.bio?.takeIf(String::isNotBlank)?.let { Text(it) }
+                        val details = listOfNotNull(
+                            account.company?.takeIf(String::isNotBlank)?.let { "Company: $it" },
+                            account.location?.takeIf(String::isNotBlank)?.let { "Location: $it" },
+                            account.blog?.takeIf(String::isNotBlank)?.let { "Blog: $it" },
+                            account.twitterUsername?.takeIf(String::isNotBlank)?.let { "X: @$it" },
+                        )
+                        if (details.isNotEmpty()) Text(details.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        s.profileNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
+                        s.profileError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                             ProfileMetric(account.publicRepos, "Public repos")
@@ -430,6 +425,11 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                     }
                 }
             }
+            item { OutlinedButton(onClick = { editProfile = true }, enabled = !s.profileBusy,
+                modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
+                Text(if (s.profileBusy) "Saving…" else "Edit profile", Modifier.padding(start = 6.dp))
+            } }
             item { OutlinedButton(onClick = { openGitHub(context, "https://github.com/${account.login}") },
                 modifier = Modifier.fillMaxWidth()) { Text("View GitHub profile") } }
             item { OutlinedButton(onClick = { confirmSignOut = true }, enabled = !s.authenticating,
@@ -470,7 +470,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.2.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.4.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -531,6 +531,11 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     val signedIn = account != null
     var readmeEdit by remember { mutableStateOf(false) }
     var fileEdit by remember { mutableStateOf(false) }
+    val linkBase = "https://github.com/${d.repo.fullName}/blob/${d.displayRef}"
+    val imageBase = "https://raw.githubusercontent.com/${d.repo.fullName}/${d.displayRef}"
+    val openLink: (String) -> Unit = { url ->
+        if (!vm.openInternalLink(url)) openGitHub(context, url)
+    }
 
     if (d.selectedWork != null || d.selectedRelease != null) {
         val work = d.selectedWork
@@ -557,7 +562,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
-            item { ReadingCard(work?.body ?: release?.body ?: "No description provided.") }
+            item { ReadingCard(work?.body ?: release?.body ?: "No description provided.", linkBase, imageBase, openLink) }
             if (work != null) {
                 if (signedIn) {
                     item {
@@ -578,7 +583,8 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 if (d.commentsLoading && d.comments.isEmpty()) item { LoadingPanel() }
                 items(d.comments, key = { it.id }) { c ->
                     CommentCard(c, mine = account != null && c.user?.login != null && c.user?.login == account.login,
-                        busy = d.writeBusy, onEdit = { commentEdit = c }, onDelete = { vm.deleteComment(work.number, c.id) })
+                        busy = d.writeBusy, onEdit = { commentEdit = c }, onDelete = { vm.deleteComment(work.number, c.id) },
+                        linkBase = linkBase, imageBase = imageBase, onLinkClick = openLink)
                 }
                 if (!d.commentsLoading && d.comments.isEmpty()) item {
                     Text("No comments yet.", style = MaterialTheme.typography.bodySmall,
@@ -627,7 +633,22 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         onSave = { content, message -> fileEdit = false; vm.saveFile(content, message) })
     if (d.refsOpen) RefPickerDialog(d, vm)
 
-    Column(modifier.fillMaxHeight()) {
+    var dragX by remember(d.tab) { mutableStateOf(0f) }
+    val tabs = DetailTab.entries
+    Column(modifier.fillMaxHeight().pointerInput(d.tab) {
+        detectHorizontalDragGestures(
+            onDragStart = { dragX = 0f },
+            onHorizontalDrag = { _, delta -> dragX += delta },
+            onDragEnd = {
+                val threshold = 64.dp.toPx()
+                val idx = d.tab.ordinal
+                if (dragX < -threshold && idx < tabs.lastIndex) vm.selectDetailTab(tabs[idx + 1])
+                else if (dragX > threshold && idx > 0) vm.selectDetailTab(tabs[idx - 1])
+                dragX = 0f
+            },
+            onDragCancel = { dragX = 0f },
+        )
+    }) {
         ScrollableTabRow(selectedTabIndex = d.tab.ordinal,
             containerColor = MaterialTheme.colorScheme.background, edgePadding = 12.dp) {
             DetailTab.entries.forEach { tab -> Tab(selected = d.tab == tab, onClick = { vm.selectDetailTab(tab) },
@@ -672,7 +693,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                     if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
                     else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
-                    else item { ReadingCard(d.readme ?: "No README is available for this repository.") }
+                    else item { ReadingCard(d.readme ?: "No README is available for this repository.", linkBase, imageBase, openLink) }
                 }
                 DetailTab.Code -> {
                     item {
@@ -766,7 +787,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
 }
 
 @Composable
-private fun CommentCard(c: WorkComment, mine: Boolean, busy: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun CommentCard(
+    c: WorkComment,
+    mine: Boolean,
+    busy: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    linkBase: String? = null,
+    imageBase: String? = null,
+    onLinkClick: ((String) -> Unit)? = null,
+) {
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -778,7 +808,8 @@ private fun CommentCard(c: WorkComment, mine: Boolean, busy: Boolean, onEdit: ()
                 Text(c.createdAt?.take(10).orEmpty(), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true)
+            if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true,
+                linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
             if (mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
                 TextButton(onClick = onDelete, enabled = !busy) { Text("Delete") }
@@ -983,8 +1014,13 @@ private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewMo
 
 /** Deliberately native, safe reading surface. No HTML or JavaScript rendering. */
 @Composable
-private fun ReadingCard(markdown: String) {
-    MarkdownCard(source = markdown)
+private fun ReadingCard(
+    markdown: String,
+    linkBase: String? = null,
+    imageBase: String? = null,
+    onLinkClick: ((String) -> Unit)? = null,
+) {
+    MarkdownCard(source = markdown, linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
 }
 
 @Composable
@@ -1055,4 +1091,47 @@ private fun WorkCard(item: WorkItem, pull: Boolean, onClick: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun ProfileEditDialog(
+    account: User,
+    busy: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, bio: String, company: String, location: String, blog: String) -> Unit,
+) {
+    var name by remember { mutableStateOf(account.name.orEmpty()) }
+    var bio by remember { mutableStateOf(account.bio.orEmpty()) }
+    var company by remember { mutableStateOf(account.company.orEmpty()) }
+    var location by remember { mutableStateOf(account.location.orEmpty()) }
+    var blog by remember { mutableStateOf(account.blog.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Edit GitHub profile") },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp))
+                OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Location") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = blog, onValueChange = { blog = it }, label = { Text("Website") },
+                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Text("Requires a classic token with the user scope.", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, bio, company, location, blog) }, enabled = !busy) {
+                Text(if (busy) "Saving…" else "Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
 }

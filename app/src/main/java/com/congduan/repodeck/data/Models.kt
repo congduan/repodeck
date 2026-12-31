@@ -13,6 +13,10 @@ data class User(
     @SerialName("public_repos") val publicRepos: Int = 0,
     val followers: Int = 0,
     val following: Int = 0,
+    val company: String? = null,
+    val blog: String? = null,
+    val location: String? = null,
+    @SerialName("twitter_username") val twitterUsername: String? = null,
 )
 
 @Serializable

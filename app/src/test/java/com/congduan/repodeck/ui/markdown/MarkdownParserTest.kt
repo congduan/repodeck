@@ -132,4 +132,29 @@ class MarkdownParserTest {
         assertEquals(50, plainInline((parsed.blocks.single() as MdBlock.Paragraph).inline).length)
         assertNotNull(parsed.blocks)
     }
+    @Test
+    fun relativeLinksAndImagesResolveAgainstRepositoryBases() {
+        val md = "![logo](docs/assets/logo.png)\n\n[![badge](https://img.shields.io/b.svg)](LICENSE)\n\n[中文](docs/readme/README_zh.md)"
+        val parsed = MarkdownParser.parse(md,
+            linkBase = "https://github.com/o/r/blob/main",
+            imageBase = "https://raw.githubusercontent.com/o/r/main")
+        val image = (parsed.blocks[0] as MdBlock.Images).images.single()
+        assertEquals("https://raw.githubusercontent.com/o/r/main/docs/assets/logo.png", image.url)
+        val badge = (parsed.blocks[1] as MdBlock.Images).images.single()
+        assertEquals("https://img.shields.io/b.svg", badge.url)
+        assertEquals("https://github.com/o/r/blob/main/LICENSE", badge.link)
+        val paragraph = parsed.blocks[2] as MdBlock.Paragraph
+        assertTrue(paragraph.inline.filterIsInstance<MdInline.Text>().any {
+            it.text == "中文" && it.url == "https://github.com/o/r/blob/main/docs/readme/README_zh.md"
+        })
+    }
+
+    @Test
+    fun relativeLinksWithoutBaseRenderLabelInsteadOfRawMarkup() {
+        val paragraph = parse("![logo](docs/logo.png) and [guide](docs/guide.md)").blocks.single() as MdBlock.Paragraph
+        val all = plainInline(paragraph.inline)
+        assertFalse(all.contains("]("))
+        assertTrue(paragraph.inline.none { it is MdInline.Image })
+        assertTrue(paragraph.inline.filterIsInstance<MdInline.Text>().any { it.text == "guide" && it.url == null })
+    }
 }
