@@ -6,6 +6,7 @@
 
 package com.congduan.repodeck.ui.markdown
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,8 +34,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -175,12 +180,35 @@ private fun BlockView(block: MdBlock) {
                 .background(scheme.surfaceVariant).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!block.language.isNullOrBlank()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    block.language.orEmpty(),
+                    block.language?.takeIf { it.isNotBlank() } ?: "Text",
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.primary,
+                    modifier = Modifier.weight(1f),
                 )
+                if (block.truncated) {
+                    Text(
+                        "Partial preview",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                } else {
+                    val context = LocalContext.current
+                    val clipboard = LocalClipboardManager.current
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(block.code))
+                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code")
+                    }
+                }
             }
             val highlighted = rememberCodeText(block.code, block.language)
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {

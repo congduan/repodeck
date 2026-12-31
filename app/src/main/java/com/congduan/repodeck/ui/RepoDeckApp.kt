@@ -6,16 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -26,13 +26,13 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -48,9 +48,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.data.*
 import com.congduan.repodeck.ui.markdown.CodeHighlighter
-import com.congduan.repodeck.ui.markdown.CodeToken
 import com.congduan.repodeck.ui.markdown.MarkdownCard
-import com.congduan.repodeck.ui.markdown.rememberCodeLine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 private data class Nav(val destination: Destination, val title: String, val icon: ImageVector)
@@ -845,33 +846,42 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         onSave = { content, message -> fileEdit = false; vm.saveFile(content, message) })
     if (d.refsOpen) RefPickerDialog(d, vm)
 
-    var dragX by remember(d.tab) { mutableStateOf(0f) }
     val tabs = DetailTab.entries
-    Column(modifier.fillMaxHeight().pointerInput(d.tab) {
-        detectHorizontalDragGestures(
-            onDragStart = { dragX = 0f },
-            onHorizontalDrag = { _, delta -> dragX += delta },
-            onDragEnd = {
-                val threshold = 64.dp.toPx()
-                val idx = d.tab.ordinal
-                if (dragX < -threshold && idx < tabs.lastIndex) vm.selectDetailTab(tabs[idx + 1])
-                else if (dragX > threshold && idx > 0) vm.selectDetailTab(tabs[idx - 1])
-                dragX = 0f
-            },
-            onDragCancel = { dragX = 0f },
-        )
-    }) {
+    val pagerState = key(d.repo.fullName) {
+        rememberPagerState(initialPage = d.tab.ordinal, pageCount = { tabs.size })
+    }
+    val pagerScope = rememberCoroutineScope()
+    val currentTab by rememberUpdatedState(d.tab)
+    LaunchedEffect(pagerState, d.tab) {
+        if (pagerState.currentPage != d.tab.ordinal || pagerState.currentPageOffsetFraction != 0f) {
+            pagerState.animateScrollToPage(d.tab.ordinal)
+        }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }.collect { (page, scrolling) ->
+            if (!scrolling && tabs[page] != currentTab) {
+                vm.selectDetailTab(tabs[page])
+                val accepted = withTimeoutOrNull(300L) {
+                    snapshotFlow { currentTab }.first { it == tabs[page] }
+                } != null
+                if (!accepted) pagerScope.launch { pagerState.animateScrollToPage(currentTab.ordinal) }
+            }
+        }
+    }
+    Column(modifier.fillMaxHeight()) {
         ScrollableTabRow(selectedTabIndex = d.tab.ordinal,
             containerColor = MaterialTheme.colorScheme.background, edgePadding = 12.dp) {
             DetailTab.entries.forEach { tab -> Tab(selected = d.tab == tab, onClick = { vm.selectDetailTab(tab) },
                 text = { Text(if (tab == DetailTab.Pulls) "PRs" else tab.name) }) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            val tab = tabs[page]
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (d.error != null) item { ErrorPanel(d.error, vm::refreshDetail) }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
-            when (d.tab) {
+            when (tab) {
                 DetailTab.Overview -> {
                     item { RepositoryOverview(d, signedIn, vm) }
                     item {
@@ -936,7 +946,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                                 )
                                 ReadingCard(d.fileText!!, fileLinkBase, fileImageBase, openLink)
                             } else {
-                                CodeCard(d.fileText, CodeHighlighter.languageForFileName(d.file?.name))
+                                CodeFileCard(d.fileText!!, CodeHighlighter.languageForFileName(d.file?.name))
                             }
                         }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
@@ -966,6 +976,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                 }
                 DetailTab.Issues, DetailTab.Pulls -> {
+                    if (tab != d.tab) item { LoadingPanel() } else {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("open", "closed", "all").forEach { filter ->
@@ -975,12 +986,14 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         }
                     }
                     if (d.loading && d.work.isEmpty()) item { LoadingPanel() }
-                    items(d.work, key = { it.id }) { value -> WorkCard(value, d.tab == DetailTab.Pulls) { vm.showWork(value) } }
+                    items(d.work, key = { it.id }) { value -> WorkCard(value, tab == DetailTab.Pulls) { vm.showWork(value) } }
                     if (!d.loading && d.error == null && d.work.isEmpty()) item { EmptyPanel("Nothing here",
                         "GitHub returned no matching items on this page.", Icons.Outlined.CheckCircle) }
                     if (d.hasNext) item { MoreButton(d.loading, vm::loadMoreDetail) }
+                    }
                 }
                 DetailTab.Releases -> {
+                    if (tab != d.tab) item { LoadingPanel() } else {
                     if (d.loading && d.releases.isEmpty()) item { LoadingPanel() }
                     items(d.releases, key = { it.id }) { r ->
                         Card(onClick = { vm.showRelease(r) },
@@ -1001,7 +1014,9 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         EmptyPanel("No releases", "Published releases will appear here.", Icons.Outlined.NewReleases)
                     }
                     if (d.hasNext) item { MoreButton(d.loading, vm::loadMoreDetail) }
+                    }
                 }
+            }
             }
         }
     }
@@ -1260,36 +1275,6 @@ private fun ContentRow(entry: ContentEntry, onClick: () -> Unit) {
 
 private fun sizeLabel(bytes: Long): String =
     if (bytes >= 1024) String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0) else "$bytes B"
-
-@Composable
-private fun CodeCard(content: String, language: String?) {
-    val lines = remember(content) { content.lines() }
-    val preview = remember(lines) { lines.take(1500).joinToString("\n") }
-    val tokensByLine = remember(preview, language) {
-        val tokens = CodeHighlighter.tokenize(preview, language)
-        CodeHighlighter.tokensByLine(preview, tokens)
-    }
-    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-        SelectionContainer {
-            Column(Modifier.fillMaxWidth().padding(12.dp).horizontalScroll(rememberScrollState())) {
-                lines.take(1500).forEachIndexed { i, line ->
-                    CodeLineRow(i, line, tokensByLine, language)
-                }
-                if (lines.size > 1500) Text("Preview limited to 1500 lines.", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CodeLineRow(lineIndex: Int, line: String, tokensByLine: List<List<CodeToken>>, language: String?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text((lineIndex + 1).toString().padStart(4), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-        Text(rememberCodeLine(line, lineIndex, tokensByLine, language), fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall, softWrap = false)
-    }
-}
 
 @Composable
 private fun WorkCard(item: WorkItem, pull: Boolean, onClick: () -> Unit) {

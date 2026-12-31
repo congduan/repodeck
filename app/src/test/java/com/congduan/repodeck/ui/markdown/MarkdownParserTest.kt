@@ -132,6 +132,151 @@ class MarkdownParserTest {
         assertEquals(50, plainInline((parsed.blocks.single() as MdBlock.Paragraph).inline).length)
         assertNotNull(parsed.blocks)
     }
+
+    @Test
+    fun fencedCodeCutInsideOpenFenceIsMarkedPartial() {
+        val md = "```kotlin\n" + "val a = 1\n".repeat(10) + "```"
+        val parsed = MarkdownParser.parse(md, maxChars = 40)
+        assertTrue(parsed.truncated)
+        val code = parsed.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertEquals("kotlin", code.language)
+        assertTrue(code.truncated)
+        assertTrue(code.code.isNotEmpty())
+    }
+
+    @Test
+    fun closedFenceBeforeTruncationIsNotMarkedPartial() {
+        val md = "```kotlin\nval a = 1\n```\n\n" + "word ".repeat(50)
+        val parsed = MarkdownParser.parse(md, maxChars = 60)
+        assertTrue(parsed.truncated)
+        val code = parsed.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertFalse(code.truncated)
+        assertEquals("val a = 1", code.code)
+    }
+
+    @Test
+    fun fencedHtmlKeepsTagsWhileProseStripsThem() {
+        val md = "<div class=\"a\">hi</div>\n\n```html\n<div class=\"a\">hi</div>\n```"
+        val blocks = parse(md).blocks
+        val paragraph = blocks[0] as MdBlock.Paragraph
+        assertEquals("hi", plainInline(paragraph.inline).trim())
+        val code = blocks[1] as MdBlock.CodeBlock
+        assertEquals("html", code.language)
+        assertEquals("<div class=\"a\">hi</div>", code.code)
+    }
+
+    @Test
+    fun fencedCommentsAndReferenceDefinitionsStayVerbatim() {
+        val md = "```\n<!-- comment -->\n[ref]: https://example.com/x\n```\n\n[link][ref]"
+        val blocks = parse(md).blocks
+        val code = blocks[0] as MdBlock.CodeBlock
+        assertEquals("<!-- comment -->\n[ref]: https://example.com/x", code.code)
+        val paragraph = blocks[1] as MdBlock.Paragraph
+        assertTrue(texts(paragraph.inline).none { it.url == "https://example.com/x" })
+    }
+
+    @Test
+    fun tildeFenceClosesAndKeepsRawContent() {
+        val md = "~~~yaml\nkey: <tag>\n<!-- c -->\n~~~\nafter"
+        val blocks = parse(md).blocks
+        val code = blocks[0] as MdBlock.CodeBlock
+        assertEquals("yaml", code.language)
+        assertEquals("key: <tag>\n<!-- c -->", code.code)
+        assertFalse(code.truncated)
+        assertEquals("after", plainInline((blocks[1] as MdBlock.Paragraph).inline))
+    }
+
+    @Test
+    fun quotedFenceCutByPreviewLimitIsMarkedPartial() {
+        val md = "> ```kotlin\n" + "> val a = 1\n".repeat(10) + "> ```"
+        val parsed = MarkdownParser.parse(md, maxChars = 40)
+        assertTrue(parsed.truncated)
+        val quote = parsed.blocks.filterIsInstance<MdBlock.Quote>().single()
+        val code = quote.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertEquals("kotlin", code.language)
+        assertTrue(code.truncated)
+    }
+
+    @Test
+    fun quotedFenceEndingBeforeCutIsNotMarkedPartial() {
+        val md = "> ```kotlin\n> val a = 1\n> ```\n\n" + "word ".repeat(50)
+        val parsed = MarkdownParser.parse(md, maxChars = 60)
+        assertTrue(parsed.truncated)
+        val quote = parsed.blocks.filterIsInstance<MdBlock.Quote>().single()
+        val code = quote.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertFalse(code.truncated)
+        assertEquals("val a = 1", code.code)
+    }
+
+    @Test
+    fun quotedHtmlFenceKeepsTagsWhileQuotedProseStripsThem() {
+        val md = "> <div class=\"a\">hi</div>\n>\n> ```html\n> <div class=\"a\">hi</div>\n> ```"
+        val quote = parse(md).blocks.single() as MdBlock.Quote
+        val paragraph = quote.blocks[0] as MdBlock.Paragraph
+        assertEquals("hi", plainInline(paragraph.inline).trim())
+        val code = quote.blocks[1] as MdBlock.CodeBlock
+        assertEquals("html", code.language)
+        assertEquals("<div class=\"a\">hi</div>", code.code)
+    }
+
+    @Test
+    fun nestedQuotedFenceKeepsTags() {
+        val md = "> > ```html\n> > <div>x</div>\n> > ```"
+        val outer = parse(md).blocks.single() as MdBlock.Quote
+        val inner = outer.blocks.single() as MdBlock.Quote
+        val code = inner.blocks.single() as MdBlock.CodeBlock
+        assertEquals("html", code.language)
+        assertEquals("<div>x</div>", code.code)
+    }
+
+    @Test
+    fun fencedCodePreservesTrailingWhitespace() {
+        val md = "```\nline   \nnext\t\t\n```"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("line   \nnext\t\t", code.code)
+    }
+
+    @Test
+    fun multilineHtmlCommentWithFenceLinesIsHidden() {
+        val md = "<!--\n~~~\nhidden\n~~~\n-->\n\nvisible"
+        val blocks = parse(md).blocks
+        assertTrue(blocks.none { it is MdBlock.CodeBlock })
+        val paragraph = blocks.single() as MdBlock.Paragraph
+        val text = plainInline(paragraph.inline)
+        assertEquals("visible", text)
+        assertFalse(text.contains("hidden"))
+    }
+
+    @Test
+    fun quotedFenceCutAtNewlineBoundaryIsMarkedPartial() {
+        val md = "> ~~~\n> x\n> y\n> ~~~\n"
+        val parsed = MarkdownParser.parse(md, maxChars = "> ~~~\n> x\n".length)
+        assertTrue(parsed.truncated)
+        val quote = parsed.blocks.filterIsInstance<MdBlock.Quote>().single()
+        val code = quote.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertTrue(code.truncated)
+        assertEquals("x", code.code)
+    }
+
+    @Test
+    fun quotedFenceClosedBeforeCutIsNotMarkedPartial() {
+        val md = "> ~~~\n> x\n> ~~~\n\n" + "word ".repeat(50)
+        val parsed = MarkdownParser.parse(md, maxChars = 30)
+        assertTrue(parsed.truncated)
+        val quote = parsed.blocks.filterIsInstance<MdBlock.Quote>().single()
+        val code = quote.blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertFalse(code.truncated)
+        assertEquals("x", code.code)
+    }
+
+    @Test
+    fun closedFenceInUntruncatedDocumentIsComplete() {
+        val md = "```kotlin\nval a = 1\n```"
+        val parsed = MarkdownParser.parse(md)
+        assertFalse(parsed.truncated)
+        val code = parsed.blocks.single() as MdBlock.CodeBlock
+        assertFalse(code.truncated)
+    }
     @Test
     fun relativeLinksAndImagesResolveAgainstRepositoryBases() {
         val md = "![logo](docs/assets/logo.png)\n\n[![badge](https://img.shields.io/b.svg)](LICENSE)\n\n[中文](docs/readme/README_zh.md)"
@@ -244,5 +389,92 @@ class MarkdownParserTest {
         assertEquals("https://example.com/x", links["c"])
         assertEquals("mailto:a@b.c", links["d"])
         assertEquals("https://example.com", links["e"])
+    }
+
+    @Test
+    fun quotedFenceKeepsTrailingWhitespace() {
+        val md = "> ~~~\n>   x \t\n> ~~~"
+        val quote = parse(md).blocks.single() as MdBlock.Quote
+        val code = quote.blocks.single() as MdBlock.CodeBlock
+        assertEquals("  x \t", code.code)
+    }
+
+    @Test
+    fun nestedQuotedFenceKeepsInteriorWhitespace() {
+        val md = "> > ~~~\n> >   y  \n> > ~~~"
+        val outer = parse(md).blocks.single() as MdBlock.Quote
+        val inner = outer.blocks.single() as MdBlock.Quote
+        val code = inner.blocks.single() as MdBlock.CodeBlock
+        assertEquals("  y  ", code.code)
+    }
+
+    @Test
+    fun quotedFenceLazyContinuationKeepsIndentation() {
+        // Lazy continuation line keeps its leading spaces.
+        val md = "> ```\n> a\n  b\n> ```"
+        val quote = parse(md).blocks.single() as MdBlock.Quote
+        val code = quote.blocks.single() as MdBlock.CodeBlock
+        assertEquals("a\n  b", code.code)
+    }
+
+    @Test
+    fun quotedFenceLazyContinuationKeepsTrailingWhitespace() {
+        val md = "> ~~~\n> a\n  b \t\n> ~~~"
+        val quote = parse(md).blocks.single() as MdBlock.Quote
+        val code = quote.blocks.single() as MdBlock.CodeBlock
+        assertEquals("a\n  b \t", code.code)
+    }
+
+    @Test
+    fun commentBeforeFenceOpenerKeepsFenceBodyRaw() {
+        val md = "<!-- c -->~~~\n<div>keep</div>\n~~~"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("<div>keep</div>", code.code)
+        assertFalse(code.truncated)
+    }
+
+    @Test
+    fun multilineCommentCloserBeforeFenceOpenerKeepsFenceBodyRaw() {
+        val md = "<!--\nc\n-->~~~\n<div>x</div>\n~~~"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("<div>x</div>", code.code)
+    }
+
+    @Test
+    fun multilineCommentLineBeforeFenceOpenerKeepsFenceBodyRaw() {
+        val md = "<!--\nc\n-->\n~~~\n<div>x</div>\n~~~"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("<div>x</div>", code.code)
+    }
+
+    @Test
+    fun tagStrippingExposesFenceOpener() {
+        val md = "<span>~~~</span>\n<div>x</div>\n~~~"
+        val code = parse(md).blocks.single() as MdBlock.CodeBlock
+        assertEquals("<div>x</div>", code.code)
+    }
+
+    @Test
+    fun quotedFenceEndingAtContainerBoundaryLeavesFollowingFenceVerbatim() {
+        val md = "> ~~~\n> x\n~~~\n<div>keep</div>\n~~~"
+        val blocks = parse(md).blocks
+        val quote = blocks[0] as MdBlock.Quote
+        val quotedCode = quote.blocks.single() as MdBlock.CodeBlock
+        assertEquals("x", quotedCode.code)
+        assertFalse(quotedCode.truncated)
+        val topCode = blocks.filterIsInstance<MdBlock.CodeBlock>().single()
+        assertEquals("<div>keep</div>", topCode.code)
+    }
+
+    @Test
+    fun proseAfterEndedQuotedFenceStillStripsTags() {
+        val md = "> ~~~\n> x\n> ~~~\n\n<div>p</div>"
+        val blocks = parse(md).blocks
+        val quote = blocks[0] as MdBlock.Quote
+        assertEquals("x", (quote.blocks.single() as MdBlock.CodeBlock).code)
+        val paragraph = blocks[1] as MdBlock.Paragraph
+        val text = plainInline(paragraph.inline)
+        assertEquals("p", text)
+        assertFalse(text.contains("div"))
     }
 }

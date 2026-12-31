@@ -43,6 +43,8 @@ No mock repository metrics, false successful writes, leaked token/private cache,
   - 已完成 v0.7.0：Issue/PR/Release 通知点击直达对应详情并可返回收件箱；支持单条已读、全部已读（二次确认）、取消订阅与未读/参与/全部筛选，403 提示需 classic PAT 的 notifications 权限。
 - [ ] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-05** 2GB 内存级代码/Markdown 渲染虚拟化与 Tab 滑动手势冲突修复（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成 v0.8.0（第一部分）：源码阅读页改为 `LazyColumn` 按行虚拟化（最多 1500 行），词法高亮移到 `Dispatchers.Default`（首帧先显示纯文本，切换文件后上一次的高亮结果被丢弃），超过 200 字符的逻辑行拆分为续行渲染，横向滚动宽度取 max(等宽字宽 × 最宽行加权字符数（ASCII 1、制表符 4、非 ASCII 2），最宽候选行的实测宽度)；仓库详情 Tab 改用 `HorizontalPager` 与标签行双向同步，删除阈值手势，代码行/围栏代码块/宽表格的横向滚动优先消费本次手势；Markdown 围栏代码块在预处理阶段保留原始文本（含块引用内的围栏），均新增 48dp 复制按钮（复制完整原文并 Toast 提示；被预览上限截断的围栏块标注 "Partial preview" 且不可复制）；新增 `CodeLinesTest`（14 例）与 `MarkdownParserTest` 围栏保留/截断用例（含块引用与嵌套块引用内围栏、尾随空白与缩进保留、HTML 注释内围栏、容器边界与换行处截断）。
+  - 剩余：长 Markdown 文档按顶层块挂接外层 `LazyColumn` 与图片内存上限配置。
 - [ ] **REQ-06** Material 3 设计系统收口、触控/字号合规、顶部减冗余与安全交互补齐（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [x] **REQ-07** ViewModel 可测试性重构与真机验收基线落地（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
   - 已完成（随下一版本发布）：`CredentialStore` 接口 + `DeckViewModel` 构造注入（`GitHubApi`、凭据存储、IO 调度器）与 `factory`，应用内链接路由解析移至纯 JVM 的 `LinkPolicy.githubRoute`（行为不变）；新增 `DeckViewModelTest` 12 个 JVM 单测（登录校验与 401、空白令牌不发请求、多账号切换失败回滚、登出顺位接管与清库、列表缓存命中与刷新失效、应用内链接跳转与回退栈、Tag 只读保护、403 限流 / 409 冲突 / 429 提示、切换账号后丢弃过期响应）及 `LinkPolicyTest` 路由解析用例；真机走查清单见 [docs/DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md)（基线已落地；实机执行未勾选，仍归 P0「Install/debug APK on phone…」项跟踪）。

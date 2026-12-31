@@ -4,22 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-### Changed
-- `DeckViewModel` now receives its GitHub API, credential store and IO dispatcher through the constructor (wired by a `ViewModelProvider.Factory` in `MainActivity`), and in-app github.com link routing moved to the pure-JVM `LinkPolicy.githubRoute` parser. No user-visible behavior change.
-
-### Tests
-- New JVM suite `DeckViewModelTest` (12 cases): blank-token rejection without network, sign-in success and 401 message, multi-account switch success with content reset and failure rollback to the previous account, sign-out promotion of the next saved account and vault wipe for the last one, list cache restore without refetch plus refresh invalidation, in-app link navigation and back-stack restore, tag read-only guard (no write requests), 403 rate-limit / 409 conflict / 429 messages, and stale list responses dropped after an account switch. Plus `LinkPolicyTest` cases for the github.com route parser (scheme-relative input, percent-encoded host, numeric-port check, segment-split-before-decode) and the bounded back stack.
-
-### Fixed
-- Links in README, issue, pull request and comment bodies that are not `github.com` addresses (official docs, external sites, `mailto:`) now open in the system browser or mail client instead of doing nothing; `javascript:`, `data:`, `vbscript:`, `file:`, `content:`, `intent:` and `tel:` links are still rejected, and `github.com` addresses that have no in-app route fall back to the browser.
-
 ### Added
+- Copy buttons (48 dp touch target) on the source file viewer and on Markdown fenced code blocks: copies the full source text / the full fenced block to the clipboard and confirms with a toast; fenced blocks keep their original text through Markdown preprocessing, and a block cut by the document preview limit is labelled "Partial preview" and cannot be copied.
 - Notification inbox deep links: tapping an Issue, pull request or Release notification opens the matching discussion or release detail in the app and back returns to the inbox; unsupported notification types show a notice with an optional GitHub browser link.
 - Inbox read and subscription management: mark a thread read, mark all notifications read (with confirmation) and unsubscribe from a thread, plus Unread / Participating / All filters. Changing notifications requires a classic PAT with the `notifications` scope; a 403 explains the token requirement.
 - In-app link navigation keeps a bounded history (up to 8 entries): following a link to another repository or issue and pressing back returns to the previous repository with its loaded content, and only then closes the repository.
 - Same-document `#anchor` links in Markdown now scroll to the matching heading inside the reading card; heading slugs follow GitHub rules and duplicate headings receive `-1`, `-2` suffixes.
 - Markdown files opened from the Code tab (`.md`, `.markdown`) render as native Markdown instead of plain source text, while the Edit file action keeps editing the raw document.
 - Relative links and images resolve against the directory of the document being read (`README.md`, nested README paths and Markdown files), normalizing `./` and `../` segments and preserving query strings and fragments.
+
+### Changed
+- Repository detail tabs now use a swipeable pager kept in sync with the tab row (tap, swipe or programmatic selection). The custom drag-threshold switcher is gone, so horizontal scrolling inside code lines, fenced code blocks or wide tables consumes the gesture before the pager turns the page.
+- The source file viewer renders lines lazily in a `LazyColumn` instead of composing up to 1500 rows at once, shows plain text on the first frame while syntax highlighting runs on `Dispatchers.Default` and results computed for a previous file are discarded when the file changes; logical lines longer than 200 characters are split into continuation rows, so a minified single-line file is laid out in bounded chunks instead of one text run; the shared horizontal scroll width is `max(monospace advance × weighted character count of the widest row, measured width of the widest candidate rows)` (ASCII 1, tab 4, non-ASCII 2).
+- `DeckViewModel` now receives its GitHub API, credential store and IO dispatcher through the constructor (wired by a `ViewModelProvider.Factory` in `MainActivity`), and in-app github.com link routing moved to the pure-JVM `LinkPolicy.githubRoute` parser. No user-visible behavior change.
+
+### Fixed
+- Links in README, issue, pull request and comment bodies that are not `github.com` addresses (official docs, external sites, `mailto:`) now open in the system browser or mail client instead of doing nothing; `javascript:`, `data:`, `vbscript:`, `file:`, `content:`, `intent:` and `tel:` links are still rejected, and `github.com` addresses that have no in-app route fall back to the browser.
+
+### Tests
+- New JVM suite `CodeLinesTest` (14 cases): line count and truncation metadata of `highlightCodeLines`, keyword/comment span styles, plain fallback for unknown languages and empty input, `plainCodeLines` text parity without spans, CRLF/lone-CR/trailing-newline and non-positive line-limit edge cases, continuation-row chunking with span rebasing and surrogate-pair safety, weighted width units, and palette construction. `MarkdownParserTest` gains cases for a fence cut by the preview limit (`truncated` flag) versus fences closed before the cut, raw fenced text (HTML tags, comments, reference definitions, trailing spaces and tabs) preserved while prose HTML is still stripped, blockquote and nested blockquote fences keeping their interior whitespace and indentation, a quoted fence ending at the container boundary leaving the following fence verbatim, multiline HTML comments hiding fence-like lines, and a quoted fence cut at a newline boundary marked partial.
+- New JVM suite `DeckViewModelTest` (12 cases): blank-token rejection without network, sign-in success and 401 message, multi-account switch success with content reset and failure rollback to the previous account, sign-out promotion of the next saved account and vault wipe for the last one, list cache restore without refetch plus refresh invalidation, in-app link navigation and back-stack restore, tag read-only guard (no write requests), 403 rate-limit / 409 conflict / 429 messages, and stale list responses dropped after an account switch. Plus `LinkPolicyTest` cases for the github.com route parser (scheme-relative input, percent-encoded host, numeric-port check, segment-split-before-decode) and the bounded back stack.
 
 ### Docs
 - Add a reusable on-device acceptance checklist (`docs/DEVICE_ACCEPTANCE.md`: device matrix, light/dark, tablet, accessibility, weak/offline network, token expiry, binary/oversized files, multi-account privacy); every item stays unchecked until it is observed on real hardware.

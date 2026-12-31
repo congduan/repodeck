@@ -22,7 +22,7 @@ enum class MdAlign { Start, Center, End }
 sealed interface MdBlock {
     data class Heading(val level: Int, val inline: List<MdInline>, val anchor: String = "") : MdBlock
     data class Paragraph(val inline: List<MdInline>) : MdBlock
-    data class CodeBlock(val language: String?, val code: String) : MdBlock
+    data class CodeBlock(val language: String?, val code: String, val truncated: Boolean = false) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
     data class ListBlock(val items: List<MdListItem>) : MdBlock
     data class Table(
@@ -60,7 +60,7 @@ object MarkdownParser {
         val slice = if (truncated) normalized.take(maxChars) else normalized
         val ctx = ParseContext(linkBase, imageBase)
         val lines = preprocess(slice, ctx)
-        val blocks = BlockParser(ctx).parse(lines)
+        val blocks = BlockParser(ctx, inputTruncated = truncated).parse(lines)
         return ParsedMarkdown(assignHeadingAnchors(blocks, mutableMapOf()), truncated)
     }
 }
@@ -193,15 +193,7 @@ private fun imgTagMarkdown(attrs: String): String? {
 }
 
 private fun preprocess(source: String, ctx: ParseContext): List<String> {
-    var text = COMMENT_RE.replace(source, "")
-    text = IMG_TAG_RE.replace(text) { m -> imgTagMarkdown(m.groupValues[1])?.let { "\n$it\n" } ?: "" }
-    text = A_TAG_RE.replace(text) { m -> "[${m.groupValues[2]}](${m.groupValues[1]})" }
-    text = SUMMARY_RE.replace(text) { m -> "**${m.groupValues[1].trim()}**" }
-    text = BR_RE.replace(text, "\n\n")
-    text = AUTOLINK_HTML_RE.replace(text) { m -> val u = m.groupValues[1]; "[$u]($u)" }
-    text = TAG_RE.replace(text, "")
-
-    val raw = text.split('\n')
+    val raw = source.split('\n')
     var start = 0
     if (raw.isNotEmpty() && raw[0].trim() == "---") {
         var end = 1
@@ -209,21 +201,142 @@ private fun preprocess(source: String, ctx: ParseContext): List<String> {
         if (end < raw.size) start = end + 1
     }
     val out = ArrayList<String>(raw.size)
+    val prose = ArrayList<String>()
+    fun flushProse() {
+        if (prose.isEmpty()) return
+        out += transformProse(prose.joinToString("\n"), ctx)
+        prose.clear()
+    }
+    var fenceMarker: String? = null
+    var fenceQuoteDepth = 0
+    var quotePrevBlank = false
+    var inComment = false
     var i = start
     while (i < raw.size) {
-        val line = raw[i].trimEnd(' ', '\t')
+        val line = raw[i]
+        val marker = fenceMarker
+        if (marker == null) {
+            val (visibleRaw, nextComment) = stripHtmlComments(line, inComment)
+            inComment = nextComment
+            val visible = transformInlineMarkup(visibleRaw)
+            val (stripped, depth) = stripQuoteMarkers(visible)
+            val open = FENCE_RE.matchEntire(stripped.trim())
+            if (open != null) {
+                flushProse()
+                fenceMarker = open.groupValues[1]
+                fenceQuoteDepth = depth
+                quotePrevBlank = false
+                out += visible.trimEnd(' ', '\t')
+            } else {
+                prose += visibleRaw
+            }
+            i++
+        } else {
+            val (stripped, depth) = stripQuoteMarkers(line, fenceQuoteDepth)
+            if (depth >= fenceQuoteDepth) {
+                if (isFenceClose(stripped.trim(), marker)) {
+                    out += line.trimEnd(' ', '\t')
+                    fenceMarker = null
+                    fenceQuoteDepth = 0
+                    quotePrevBlank = false
+                } else {
+                    out += line
+                    quotePrevBlank = stripped.isBlank()
+                }
+                i++
+            } else {
+                val trimmed = stripped.trim()
+                if (trimmed.isNotEmpty() && !isBlockStartLine(trimmed) && !quotePrevBlank) {
+                    out += line
+                    quotePrevBlank = false
+                    i++
+                } else {
+                    fenceMarker = null
+                    fenceQuoteDepth = 0
+                    quotePrevBlank = false
+                }
+            }
+        }
+    }
+    flushProse()
+    return out
+}
+
+/** Strips up to [maxDepth] leading blockquote markers (`>` plus one optional space). */
+private fun stripQuoteMarkers(line: String, maxDepth: Int = Int.MAX_VALUE): Pair<String, Int> {
+    var s = line
+    var depth = 0
+    while (depth < maxDepth) {
+        var i = 0
+        while (i < s.length && s[i].isWhitespace()) i++
+        if (i < s.length && s[i] == '>') {
+            var next = i + 1
+            if (next < s.length && s[next] == ' ') next++
+            s = s.substring(next)
+            depth++
+        } else {
+            break
+        }
+    }
+    return s to depth
+}
+
+/** Removes HTML comment spans from [line], returning the visible text and the comment state at end of line. */
+private fun stripHtmlComments(line: String, open: Boolean): Pair<String, Boolean> {
+    val sb = StringBuilder(line.length)
+    var state = open
+    var i = 0
+    while (i < line.length) {
+        if (!state) {
+            val idx = line.indexOf("<!--", i)
+            if (idx < 0) {
+                sb.append(line, i, line.length)
+                break
+            }
+            sb.append(line, i, idx)
+            state = true
+            i = idx + 4
+        } else {
+            val idx = line.indexOf("-->", i)
+            if (idx < 0) break
+            state = false
+            i = idx + 3
+        }
+    }
+    return sb.toString() to state
+}
+
+private fun transformInlineMarkup(text: String): String {
+    var result = COMMENT_RE.replace(text, "")
+    result = IMG_TAG_RE.replace(result) { m -> imgTagMarkdown(m.groupValues[1])?.let { "\n$it\n" } ?: "" }
+    result = A_TAG_RE.replace(result) { m -> "[${m.groupValues[2]}](${m.groupValues[1]})" }
+    result = SUMMARY_RE.replace(result) { m -> "**${m.groupValues[1].trim()}**" }
+    result = BR_RE.replace(result, "\n\n")
+    result = AUTOLINK_HTML_RE.replace(result) { m -> val u = m.groupValues[1]; "[$u]($u)" }
+    result = TAG_RE.replace(result, "")
+    return result
+}
+
+private fun transformProse(chunk: String, ctx: ParseContext): List<String> {
+    val text = transformInlineMarkup(chunk)
+
+    val lines = text.split('\n')
+    val out = ArrayList<String>(lines.size)
+    for (rawLine in lines) {
+        val line = rawLine.trimEnd(' ', '\t')
         val ref = REF_DEF_RE.matchEntire(line)
         if (ref != null) {
             val url = cleanUrl(ref.groupValues[2])
             if (url != null) ctx.links[ref.groupValues[1].trim().lowercase()] = url
-            i++
             continue
         }
         out += line
-        i++
     }
     return out
 }
+
+private fun isFenceClose(candidate: String, marker: String): Boolean =
+    candidate.length >= marker.length && candidate.all { it == marker[0] }
 
 private val FENCE_RE = Regex("^(`{3,}|~{3,})\\s*([^`]*)$")
 private val HEADING_RE = Regex("^(#{1,6})\\s+(.*)$")
@@ -233,7 +346,14 @@ private val SETEXT_RE = Regex("^(=+|-+)$")
 private val LIST_RE = Regex("^([ \\t]*)([-*+]|\\d{1,9}[.)])\\s+(?:\\[([ xX])]\\s+)?(.*)$")
 private val TABLE_SEP_RE = Regex("^\\s*\\|?\\s*:?-{1,}:?\\s*(\\|\\s*:?-{1,}:?\\s*)+\\|?\\s*$")
 
-private class BlockParser(private val ctx: ParseContext) {
+private fun isBlockStartLine(trimmed: String): Boolean =
+    FENCE_RE.matches(trimmed) || HEADING_RE.matches(trimmed) || RULE_RE.matches(trimmed) ||
+        trimmed.startsWith(">") || LIST_RE.matches(trimmed)
+
+private class BlockParser(
+    private val ctx: ParseContext,
+    private val inputTruncated: Boolean = false,
+) {
     private val inline = InlineParser(ctx)
 
     fun parse(lines: List<String>): List<MdBlock> {
@@ -254,11 +374,19 @@ private class BlockParser(private val ctx: ParseContext) {
                 idx++
                 val code = mutableListOf<String>()
                 while (idx < lines.size && !isFenceClose(lines[idx].trim(), marker)) {
-                    code += lines[idx].trimEnd()
+                    code += lines[idx]
                     idx++
                 }
-                if (idx < lines.size) idx++
-                out += MdBlock.CodeBlock(lang, code.joinToString("\n"))
+                var closed = false
+                if (idx < lines.size) {
+                    idx++
+                    closed = true
+                }
+                out += MdBlock.CodeBlock(
+                    lang,
+                    code.joinToString("\n"),
+                    truncated = inputTruncated && !closed,
+                )
                 continue
             }
 
@@ -280,18 +408,23 @@ private class BlockParser(private val ctx: ParseContext) {
             if (trimmed.startsWith(">")) {
                 val quoted = mutableListOf<String>()
                 while (idx < lines.size) {
-                    val t = lines[idx].trim()
+                    val rawLine = lines[idx]
+                    val t = rawLine.trim()
                     if (t.startsWith(">")) {
-                        quoted += t.removePrefix(">").removePrefix(" ")
+                        quoted += stripQuoteMarkers(rawLine, 1).first
                         idx++
                     } else if (t.isNotEmpty() && !isBlockStart(t) && quoted.isNotEmpty() && quoted.last().isNotBlank()) {
-                        quoted += t
+                        quoted += rawLine
                         idx++
                     } else {
                         break
                     }
                 }
-                out += MdBlock.Quote(BlockParser(ctx).parse(quoted))
+                val quoteEndsDocument = idx >= lines.size ||
+                    (inputTruncated && (idx until lines.size).all { lines[it].isBlank() })
+                out += MdBlock.Quote(
+                    BlockParser(ctx, inputTruncated = inputTruncated && quoteEndsDocument).parse(quoted),
+                )
                 continue
             }
 
@@ -341,12 +474,7 @@ private class BlockParser(private val ctx: ParseContext) {
         return out
     }
 
-    private fun isBlockStart(trimmed: String): Boolean =
-        FENCE_RE.matches(trimmed) || HEADING_RE.matches(trimmed) || RULE_RE.matches(trimmed) ||
-            trimmed.startsWith(">") || LIST_RE.matches(trimmed)
-
-    private fun isFenceClose(line: String, marker: String): Boolean =
-        line.length >= marker.length && line.all { it == marker[0] }
+    private fun isBlockStart(trimmed: String): Boolean = isBlockStartLine(trimmed)
 
     private fun parseList(lines: List<String>, start: Int): Pair<MdBlock, Int> {
         val items = mutableListOf<MdListItem>()

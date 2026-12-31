@@ -12,14 +12,14 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [需求清单](docs/REQUIREMENTS.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.7.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.8.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 
 - 发现/搜索公开仓库，支持 GitHub 搜索语法；按 Stars、更新时间、Fork 排序，列表分页。
 - 登录后浏览个人仓库、收藏与通知；点击通知可直达对应 Issue、PR 或 Release 详情，支持标为已读、全部已读、取消订阅，并按未读 / 参与 / 全部筛选；收藏与取消收藏均由真实 API 确认。
-- 仓库概览、README 原生 Markdown 渲染（标题、强调、列表、任务列表、表格、引用、代码块、链接与图片）、任意分支或标签的目录与小体积 UTF-8 源文件浏览；Issue/PR 列表与开关状态筛选；Release 历史。
-- 原生代码语法高亮：Markdown 围栏代码块与仓库源文件（Kotlin、Java、Python、JavaScript/TypeScript、JSON、YAML、HTML/XML、CSS、SQL、Go、Rust、C 系、Shell 等），深浅色各一套配色；未知语言保持纯文本。
+- 仓库概览、README 原生 Markdown 渲染（标题、强调、列表、任务列表、表格、引用、代码块、链接与图片）、任意分支或标签的目录与小体积 UTF-8 源文件浏览；在概览、代码、Issue、PR 与 Release 之间可左右滑动或点击切换；Issue/PR 列表与开关状态筛选；Release 历史。
+- 原生代码语法高亮：Markdown 围栏代码块与仓库源文件（Kotlin、Java、Python、JavaScript/TypeScript、JSON、YAML、HTML/XML、CSS、SQL、Go、Rust、C 系、Shell 等），深浅色各一套配色；未知语言保持纯文本。源文件按行懒加载渲染、高亮在后台线程计算，源文件与围栏代码块都有复制按钮。
 - 编辑能力：修改 Issue/PR 标题、正文与开关状态；读取、发表、编辑、删除自己的评论；编辑 README 或任意小体积 UTF-8 文件并直接提交到所选分支（contents API）；标签模式下只读。
 - 阅读 Issue、PR、Release 描述；未支持的操作跳转到对应 GitHub 页面。
 - 使用多个 GitHub 账号的个人访问令牌登录，令牌集中存放在由 Android Keystore AES/GCM 加密的保险库中；可在账号页切换账号；收藏/取消收藏均以服务端结果为准。

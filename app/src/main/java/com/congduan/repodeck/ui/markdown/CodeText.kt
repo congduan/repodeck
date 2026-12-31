@@ -52,7 +52,7 @@ private val DarkCodePalette = CodePalette(
 )
 
 @Composable
-private fun rememberCodePalette(): CodePalette {
+internal fun rememberCodePalette(): CodePalette {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     return if (dark) DarkCodePalette else LightCodePalette
 }
@@ -80,6 +80,90 @@ private fun buildHighlighted(text: String, tokens: List<CodeToken>, palette: Cod
             if (start < end) addStyle(styleFor(token.kind, palette), start, end)
         }
     }
+}
+
+data class HighlightedCode(
+    val lines: List<AnnotatedString>,
+    val totalLines: Int,
+    val truncated: Boolean,
+)
+
+data class CodeDisplayLine(val lineNumber: Int?, val text: AnnotatedString)
+
+/** Splits logical lines wider than maxChars into continuation rows; only the first chunk carries a line number. */
+fun chunkCodeLines(lines: List<AnnotatedString>, maxChars: Int = 200): List<CodeDisplayLine> {
+    if (lines.isEmpty()) return emptyList()
+    val limit = maxChars.coerceAtLeast(1)
+    val out = ArrayList<CodeDisplayLine>()
+    lines.forEachIndexed { index, line ->
+        val length = line.length
+        if (length <= limit) {
+            out += CodeDisplayLine(index + 1, line)
+        } else {
+            var start = 0
+            var first = true
+            while (start < length) {
+                var end = minOf(start + limit, length)
+                if (end < length && Character.isLowSurrogate(line[end])) {
+                    val back = end - 1
+                    if (back > start) {
+                        end = back
+                    } else {
+                        // Cannot shrink without producing an empty chunk; include the low surrogate instead.
+                        end = minOf(end + 1, length)
+                    }
+                }
+                out += CodeDisplayLine(if (first) index + 1 else null, line.subSequence(start, end))
+                start = end
+                first = false
+            }
+        }
+    }
+    return out
+}
+
+/** Monospace width units: ASCII = 1, tab = 4, any non-ASCII char = 2. */
+fun visualWidthUnits(text: CharSequence): Int {
+    var units = 0
+    for (ch in text) {
+        units += when {
+            ch == '\t' -> 4
+            ch.code < 128 -> 1
+            else -> 2
+        }
+    }
+    return units
+}
+
+/** Pure, background-safe highlighting of a full file preview. Keeps at most [maxLines] lines. */
+fun highlightCodeLines(
+    content: String,
+    language: String?,
+    palette: CodePalette,
+    maxLines: Int = 1500,
+): HighlightedCode {
+    val allLines = content.lines()
+    val total = allLines.size
+    val limit = maxLines.coerceAtLeast(0)
+    val shown = allLines.take(limit)
+    val truncated = total > limit
+    if (shown.isEmpty()) return HighlightedCode(emptyList(), total, truncated)
+    val preview = shown.joinToString("\n")
+    val tokens = CodeHighlighter.tokenize(preview, language)
+    val tokensByLine = CodeHighlighter.tokensByLine(preview, tokens)
+    val lines = shown.mapIndexed { index, line ->
+        buildHighlighted(line, tokensByLine.getOrNull(index).orEmpty(), palette)
+    }
+    return HighlightedCode(lines, total, truncated)
+}
+
+/** Plain, unhighlighted lines used as the immediate first frame before background highlighting finishes. */
+fun plainCodeLines(content: String, maxLines: Int = 1500): HighlightedCode {
+    val allLines = content.lines()
+    val total = allLines.size
+    val limit = maxLines.coerceAtLeast(0)
+    val shown = allLines.take(limit)
+    return HighlightedCode(shown.map { AnnotatedString(it) }, total, total > limit)
 }
 
 @Composable
