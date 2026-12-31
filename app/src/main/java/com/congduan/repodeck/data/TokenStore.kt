@@ -28,30 +28,45 @@ class TokenStore(context: Context) {
         }.generateKey()
     }
 
-    fun read(): String? {
+    fun readVault(): AccountVault {
+        val iv = prefs.getString("vault_iv", null) ?: return AccountVault()
+        val ciphertext = prefs.getString("vault_ct", null) ?: return AccountVault()
+        return try {
+            val plain = decrypt(iv, ciphertext)
+            AccountVault.decode(plain)
+        } catch (_: Exception) { clearAll(); AccountVault() }
+    }
+
+    fun writeVault(vault: AccountVault): Boolean {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val data = cipher.doFinal(AccountVault.encode(vault).encodeToByteArray())
+        return prefs.edit()
+            .putString("vault_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString("vault_ct", Base64.encodeToString(data, Base64.NO_WRAP))
+            .remove("iv")
+            .remove("ciphertext")
+            .commit()
+    }
+
+    fun readLegacyToken(): String? {
         val iv = prefs.getString("iv", null) ?: return null
         val ciphertext = prefs.getString("ciphertext", null) ?: return null
         return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-            cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)).decodeToString()
-        } catch (_: Exception) { clear(); null }
+            decrypt(iv, ciphertext)
+        } catch (_: Exception) { clearAll(); null }
     }
 
-    fun write(token: String) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val data = cipher.doFinal(token.encodeToByteArray())
-        check(prefs.edit()
-            .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("ciphertext", Base64.encodeToString(data, Base64.NO_WRAP))
-            .commit()) { "Could not store credentials." }
-    }
-
-    fun clear(): Boolean {
+    fun clearAll(): Boolean {
         // Removing either the ciphertext or the key makes the old token unrecoverable.
         val removedCiphertext = prefs.edit().clear().commit()
         val removedKey = runCatching { keyStore().deleteEntry(alias) }.isSuccess
         return removedCiphertext || removedKey
+    }
+
+    private fun decrypt(iv: String, ciphertext: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        return cipher.doFinal(Base64.decode(ciphertext, Base64.NO_WRAP)).decodeToString()
     }
 }

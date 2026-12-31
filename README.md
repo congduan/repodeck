@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.4.2. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.5.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -22,7 +22,7 @@
 - Native syntax highlighting for fenced code blocks and source files (Kotlin, Java, Python, JavaScript/TypeScript, JSON, YAML, HTML/XML, CSS, SQL, Go, Rust, C-family, Shell and more) with light and dark palettes; unknown languages stay plain text.
 - Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the selected branch (contents API); tags are read-only.
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
-- Sign in with a personal access token stored locally with Android Keystore AES/GCM; explicit star/unstar operations verified against the server.
+- Sign in with one or more GitHub accounts using personal access tokens stored in an Android Keystore AES/GCM-encrypted vault; switch accounts from the Account screen; explicit star/unstar operations verified against the server.
 - Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics.
 - No WebView, no backend proxy, no telemetry, no credential logging.
 
@@ -52,11 +52,11 @@ The APK is written to `app/build/outputs/apk/debug/`. GitHub Actions runs the sa
 
 Public discovery and browsing work without a token. For account features, create a limited, expiring token in GitHub settings and enter it on the device. Repository permissions should match the private content you need; starring requires the corresponding user permission. The notifications endpoint requires a classic PAT with notification access — fine-grained PATs do not support it. See the [official GitHub permission guide](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) and [notification docs](https://docs.github.com/en/rest/activity/notifications). Never submit tokens in GitHub issues or chat.
 
-The token goes directly to the GitHub REST API, is not logged, and is encrypted at rest with the Android Keystore. Signing out deletes local credential material and clears loaded account content. Public avatar images may be loaded from GitHub's avatar CDN. README, issue, PR and release bodies are rendered natively as formatted text; no remote HTML or JavaScript runs. Images referenced by Markdown are loaded over HTTPS directly from their source URLs, and Markdown/HTML links only honour http(s) and mailto schemes; relative links and images resolve against the repository ref, and github.com repository/issue/file links open in-app. Binary files and text files over 256 KiB are not displayed inline.
+Tokens go directly to the GitHub REST API, are never logged, and are stored only as an AES/GCM-encrypted vault keyed by the Android Keystore. Switching accounts clears loaded account content while keeping each saved token; signing out or removing an account deletes that account's saved token. Public avatar images may be loaded from GitHub's avatar CDN. README, issue, PR and release bodies are rendered natively as formatted text; no remote HTML or JavaScript runs. Images referenced by Markdown are loaded over HTTPS directly from their source URLs, and Markdown/HTML links only honour http(s) and mailto schemes; relative links and images resolve against the repository ref, and github.com repository/issue/file links open in-app. Binary files and text files over 256 KiB are not displayed inline.
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, account switching with Room caching, notification routing and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
+See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching, notification routing and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

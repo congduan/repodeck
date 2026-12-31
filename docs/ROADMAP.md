@@ -6,7 +6,8 @@ The aim is a high-quality native GitHub client independent from the official app
 - [x] Green CI (unit tests, lint, debug APK artifact) with the APK checked via `aapt`/`apksigner`.
 - [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks.
 - [ ] OAuth device authorization with a registered client ID, safe user code polling, expiry and revocation handling; no client secret in Android.
-- [ ] Account switching, Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
+- [x] Account switching across multiple saved accounts (encrypted vault, verified switch, per-session content reset).
+- [ ] Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
 - [x] Native Markdown rendering for README/issue/PR/release bodies (headings, lists, tables, code blocks, quotes, images, links).
 - [x] Editing: issue/PR title, body and state; comments list/create/edit/delete; README and small text-file commits via the contents API.
 - [x] Native code syntax highlighting for fenced Markdown blocks and repository source files (language from fence info string or file extension), with light/dark palettes.

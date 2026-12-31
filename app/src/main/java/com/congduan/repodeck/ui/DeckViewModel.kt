@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class Destination { Discover, Repositories, Stars, Inbox, Account }
@@ -90,6 +92,8 @@ data class DeckState(
     val account: User? = null,
     val authenticating: Boolean = false,
     val authError: String? = null,
+    val accounts: List<AccountSummary> = emptyList(),
+    val switching: Boolean = false,
     val profileBusy: Boolean = false,
     val profileError: String? = null,
     val profileNotice: String? = null,
@@ -107,6 +111,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val api = GitHubApi()
     private val store = TokenStore(application)
     private var token: String? = null
+    private var vault = AccountVault()
     private var sessionEpoch = 0L
     private var listJob: Job? = null
     private var detailJob: Job? = null
@@ -114,6 +119,9 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private var authJob: Job? = null
     private var writeJob: Job? = null
     private var commentJob: Job? = null
+    private var profileJob: Job? = null
+    private var accountJob: Job? = null
+    private val vaultLock = Mutex()
     private val detailCache = mutableMapOf<String, DetailSnapshot>()
     private val listCache = mutableMapOf<Destination, ListSnapshot>()
     private var refsJob: Job? = null
@@ -123,8 +131,25 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     init {
         fetchList()
         authJob = viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { store.read() }
-            if (saved != null) authenticate(saved, persist = false)
+            // Hold sign-in until the saved vault has loaded so a new token cannot overwrite it.
+            mutable.update { it.copy(authenticating = true) }
+            try {
+                val saved = withContext(Dispatchers.IO) { store.readVault() }
+                val legacy = if (saved.accounts.isEmpty()) withContext(Dispatchers.IO) { store.readLegacyToken() } else null
+                val active = saved.active()
+                if (saved.accounts.isNotEmpty() && active != null) {
+                    vault = saved
+                    mutable.update { it.copy(accounts = saved.summaries()) }
+                    authenticate(active.token)
+                } else if (legacy != null) {
+                    authenticate(legacy)   // one-time migration; authenticate() rewrites the vault
+                } else {
+                    mutable.update { it.copy(authenticating = false) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                mutable.update { it.copy(authenticating = false, authError = message(e)) }
+            }
         }
     }
 
@@ -134,27 +159,60 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         else -> "Unable to complete the request. Please try again."
     }
 
+    /**
+     * Serializes vault read-modify-write on the IO dispatcher so concurrent account changes cannot
+     * resurrect a removed token or drop a newly saved one. Keystore failures report as false.
+     */
+    private suspend fun mutateVault(block: (AccountVault) -> AccountVault): Boolean = withContext(Dispatchers.IO) {
+        try {
+            vaultLock.withLock {
+                val updated = block(vault)
+                val ok = store.writeVault(updated)
+                if (ok) vault = updated
+                ok
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+
+    /** Removes the active account and promotes the next saved one, or wipes the vault when it was the last. */
+    private suspend fun removeActiveAccount(): Pair<Boolean, StoredAccount?> = withContext(Dispatchers.IO) {
+        try {
+            vaultLock.withLock {
+                val updated = vault.remove(vault.activeId ?: -1L)
+                val next = updated.active()
+                val ok = if (next == null) store.clearAll() else store.writeVault(updated)
+                if (ok) vault = if (next == null) AccountVault() else updated
+                ok to next
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false to null }
+    }
+
     fun signIn(candidate: String) {
-        if (state.value.authenticating) return
+        if (state.value.authenticating || state.value.switching) return
         val trimmed = candidate.trim()
         if (trimmed.isBlank() || trimmed.any { it.isWhitespace() || it.isISOControl() }) {
             mutable.update { it.copy(authError = "Enter a valid GitHub personal access token.") }
             return
         }
         authJob?.cancel()
-        authJob = viewModelScope.launch { authenticate(trimmed, persist = true) }
+        authJob = viewModelScope.launch { authenticate(trimmed) }
     }
 
-    private suspend fun authenticate(candidate: String, persist: Boolean) {
+    private suspend fun authenticate(candidate: String) {
         mutable.update { it.copy(authenticating = true, authError = null) }
         try {
             val user = api.account(candidate)
-            if (persist) withContext(Dispatchers.IO) { store.write(candidate) }
+            val stored = mutateVault { it.upsert(StoredAccount(user.id, user.login, candidate)) }
+            if (!stored) throw IOException("Could not store credentials.")
             sessionEpoch++
             token = candidate
             detailCache.clear(); listCache.clear()
             listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
-            mutable.update { it.copy(account = user, authenticating = false, detail = null,
+            profileJob?.cancel(); accountJob?.cancel()
+            mutable.update { it.copy(account = user, authenticating = false, switching = false,
+                accounts = vault.summaries(), detail = null, profileBusy = false, profileError = null, profileNotice = null,
                 repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
             fetchList()
         } catch (e: CancellationException) { throw e }
@@ -163,18 +221,83 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun switchAccount(id: Long) {
+        if (state.value.authenticating || state.value.switching) return
+        val target = vault.accounts.firstOrNull { it.id == id } ?: return
+        if (vault.activeId == id && state.value.account != null) return
+        authJob?.cancel(); profileJob?.cancel(); accountJob?.cancel()
+        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        sessionEpoch++
+        val epoch = sessionEpoch
+        detailCache.clear(); listCache.clear()
+        // The previous token stays installed until the new one is verified and persisted, so no request
+        // can run with the target token while the UI still shows the previous account.
+        mutable.update { it.copy(switching = true, authError = null, detail = null,
+            repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
+            loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
+        authJob = viewModelScope.launch {
+            try {
+                val user = api.account(target.token)
+                val stored = mutateVault { it.upsert(StoredAccount(user.id, user.login, target.token)) }
+                if (!stored) throw IOException("Could not store credentials.")
+                if (epoch != sessionEpoch) return@launch
+                // Content fetched with the previous token while verification ran must not survive the switch.
+                sessionEpoch++
+                listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                profileJob?.cancel(); accountJob?.cancel()
+                detailCache.clear(); listCache.clear()
+                token = target.token
+                mutable.update { it.copy(account = user, switching = false, accounts = vault.summaries(),
+                    detail = null, repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
+                    loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
+                fetchList()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { it.copy(switching = false,
+                    authError = "Could not switch account: " + message(e), accounts = vault.summaries()) }
+            }
+        }
+    }
+
+    fun removeAccount(id: Long) {
+        if (state.value.authenticating || state.value.switching) return
+        if (id == vault.activeId) {
+            signOut()
+            return
+        }
+        val epoch = sessionEpoch
+        accountJob?.cancel()
+        accountJob = viewModelScope.launch {
+            val ok = mutateVault { it.remove(id) }
+            if (epoch != sessionEpoch) return@launch
+            if (ok) mutable.update { it.copy(accounts = vault.summaries()) }
+            else mutable.update { it.copy(authError = "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
+        }
+    }
+
     fun signOut() {
-        if (state.value.authenticating) return
+        if (state.value.authenticating || state.value.switching) return
         authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        profileJob?.cancel(); accountJob?.cancel()
         sessionEpoch++
         token = null
         detailCache.clear(); listCache.clear()
-        mutable.value = DeckState(destination = Destination.Account, authenticating = true)
+        mutable.value = DeckState(destination = Destination.Account, authenticating = true, accounts = state.value.accounts)
         // Block reconnect until deletion completes to avoid a clear/write race.
         authJob = viewModelScope.launch {
-            val cleared = withContext(Dispatchers.IO) { store.clear() }
-            mutable.update { it.copy(authenticating = false, authError = if (cleared) null else
-                "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
+            val (ok, next) = removeActiveAccount()
+            if (!ok) {
+                mutable.update { it.copy(authenticating = false, authError =
+                    "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
+                return@launch
+            }
+            if (next != null) {
+                token = next.token
+                mutable.update { it.copy(accounts = vault.summaries()) }
+                authJob = viewModelScope.launch { authenticate(next.token) }
+            } else {
+                mutable.update { it.copy(authenticating = false, accounts = emptyList()) }
+            }
         }
     }
 
@@ -732,14 +855,20 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveProfile(name: String, bio: String, company: String, location: String, blog: String) {
         val auth = token ?: return
-        if (state.value.profileBusy) return
+        if (state.value.profileBusy || state.value.authenticating || state.value.switching) return
         val epoch = sessionEpoch
+        val previousLogin = state.value.account?.login
         mutable.update { it.copy(profileBusy = true, profileError = null, profileNotice = null) }
-        authJob = viewModelScope.launch {
+        profileJob = viewModelScope.launch {
             try {
                 val updated = api.updateProfile(auth, name.trim(), bio.trim(), company.trim(), location.trim(), blog.trim())
+                if (epoch != sessionEpoch) return@launch
+                if (updated.login != previousLogin) {
+                    mutateVault { it.rename(updated.id, updated.login) }
+                }
                 if (epoch == sessionEpoch) mutable.update {
-                    it.copy(account = updated, profileBusy = false, profileNotice = "Profile updated")
+                    it.copy(account = updated, profileBusy = false, profileNotice = "Profile updated",
+                        accounts = vault.summaries())
                 }
             } catch (e: CancellationException) {
                 throw e

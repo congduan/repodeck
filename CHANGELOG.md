@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- Multiple accounts: sign in to several GitHub accounts, switch between them from the Account screen, and remove an account without touching the others.
+- Sessions are persisted in one AES/GCM-encrypted vault keyed by Android Keystore; existing single-token installations migrate on next launch.
+- Switching accounts cancels in-flight requests, clears cached account content and verifies the new token before it becomes active; a failed switch restores the previous account.
+
+### Changed
+- Signing out deletes only the active account's saved token and switches to the next saved account, or clears all local credential material when it was the last one.
+
 ## [0.4.2] - 2026-12-31
 
 ### Changed

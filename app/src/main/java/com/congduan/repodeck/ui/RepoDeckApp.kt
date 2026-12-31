@@ -394,20 +394,44 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
     val context = LocalContext.current
     var confirmSignOut by remember { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf(false) }
+    var addOpen by remember { mutableStateOf(false) }
+    var removeTarget by remember { mutableStateOf<AccountSummary?>(null) }
     val account = s.account
+    var previousAccountId by remember { mutableStateOf(account?.id) }
+    LaunchedEffect(account?.id) {
+        val current = account?.id
+        if (current != previousAccountId) {
+            addOpen = false
+            previousAccountId = current
+        }
+    }
     if (editProfile && account != null) ProfileEditDialog(account, s.profileBusy, s.profileError,
         onDismiss = { editProfile = false },
         onSave = { name, bio, company, location, blog ->
             editProfile = false
             vm.saveProfile(name, bio, company, location, blog)
         })
-    if (confirmSignOut) AlertDialog(
-        onDismissRequest = { confirmSignOut = false },
-        title = { Text("Sign out?") },
-        text = { Text("The locally saved token will be deleted. It is not revoked on GitHub.") },
-        confirmButton = { TextButton(onClick = { confirmSignOut = false; vm.signOut() }) { Text("Sign out") } },
-        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } }
-    )
+    if (confirmSignOut) {
+        val nextLogin = s.accounts.firstOrNull { !it.active }?.login
+        val signOutText = "The locally saved token for @${account?.login.orEmpty()} will be deleted. It is not revoked on GitHub." +
+            if (s.accounts.size > 1 && nextLogin != null) " You will be switched to @$nextLogin." else ""
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text(signOutText) },
+            confirmButton = { TextButton(onClick = { confirmSignOut = false; vm.signOut() }) { Text("Sign out") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } }
+        )
+    }
+    removeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            title = { Text("Remove @${target.login}?") },
+            text = { Text("The locally saved token will be deleted. It is not revoked on GitHub.") },
+            confirmButton = { TextButton(onClick = { removeTarget = null; vm.removeAccount(target.id) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removeTarget = null }) { Text("Cancel") } }
+        )
+    }
     LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { ScreenHeading("Your workspace", "Connect your GitHub account securely.") }
@@ -443,16 +467,41 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                     }
                 }
             }
-            item { OutlinedButton(onClick = { editProfile = true }, enabled = !s.profileBusy,
+            item { OutlinedButton(onClick = { editProfile = true }, enabled = !s.profileBusy && !s.switching && !s.authenticating,
                 modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
                 Text(if (s.profileBusy) "Saving…" else "Edit profile", Modifier.padding(start = 6.dp))
             } }
             item { OutlinedButton(onClick = { openGitHub(context, "https://github.com/${account.login}") },
                 modifier = Modifier.fillMaxWidth()) { Text("View GitHub profile") } }
-            item { OutlinedButton(onClick = { confirmSignOut = true }, enabled = !s.authenticating,
+            item { AccountsCard(s.accounts, s.authenticating, s.switching, s.authError, resumable = false,
+                caption = "Tokens stay encrypted on this device. Switching replaces the active session and clears loaded content.",
+                onSwitch = vm::switchAccount, onRemove = { removeTarget = it }, onAdd = { addOpen = !addOpen }) }
+            if (addOpen) item {
+                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Add another account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Paste a personal access token for another GitHub account. It becomes the active account once it connects; your existing accounts stay saved.")
+                        OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true,
+                            label = { Text("Personal access token (not your password)") }, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(), enabled = !s.authenticating && !s.switching)
+                        Button(onClick = { val candidate = input; input = ""; vm.signIn(candidate) },
+                            modifier = Modifier.fillMaxWidth(), enabled = input.isNotBlank() && !s.authenticating && !s.switching) {
+                            if (s.authenticating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Connect")
+                        }
+                    }
+                }
+            }
+            item { OutlinedButton(onClick = { confirmSignOut = true }, enabled = !s.authenticating && !s.switching,
                 modifier = Modifier.fillMaxWidth()) { Text("Sign out") } }
         } else {
+            if (s.accounts.isNotEmpty()) item {
+                AccountsCard(s.accounts, s.authenticating, s.switching, s.authError, resumable = true,
+                    caption = "Saved tokens stay on this device. Pick an account to reconnect, or remove one you no longer use.",
+                    onSwitch = vm::switchAccount, onRemove = { removeTarget = it })
+            }
             item {
                 Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -461,9 +510,9 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                         OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true,
                             label = { Text("Personal access token (not your password)") }, visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            modifier = Modifier.fillMaxWidth(), enabled = !s.authenticating)
+                            modifier = Modifier.fillMaxWidth(), enabled = !s.authenticating && !s.switching)
                         Button(onClick = { val candidate = input; input = ""; vm.signIn(candidate) },
-                            modifier = Modifier.fillMaxWidth(), enabled = input.isNotBlank() && !s.authenticating) {
+                            modifier = Modifier.fillMaxWidth(), enabled = input.isNotBlank() && !s.authenticating && !s.switching) {
                             if (s.authenticating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             else Text("Connect")
                         }
@@ -471,7 +520,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                             Text("Manage tokens on GitHub")
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(16.dp))
                         }
-                        s.authError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        if (s.accounts.isEmpty()) s.authError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -482,14 +531,80 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                     Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     Column {
                         Text("Private by design", fontWeight = FontWeight.Bold)
-                        Text("Tokens stay encrypted on your device. RepoDeck communicates directly with GitHub; no third-party backend or analytics.",
+                        Text("Tokens stay encrypted on your device; only ciphertext is stored. RepoDeck communicates directly with GitHub; no third-party backend or analytics.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
-        item { Text("RepoDeck · 0.4.2 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.5.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun AccountLetter(login: String) {
+    Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center) {
+        Text(login.take(1).uppercase(Locale.ROOT),
+            color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Saved-account list shared by the signed-in and signed-out states. `resumable` allows reconnecting to any row. */
+@Composable
+private fun AccountsCard(
+    accounts: List<AccountSummary>,
+    authenticating: Boolean,
+    switching: Boolean,
+    authError: String?,
+    resumable: Boolean,
+    caption: String,
+    onSwitch: (Long) -> Unit,
+    onRemove: (AccountSummary) -> Unit,
+    onAdd: (() -> Unit)? = null,
+) {
+    val busy = authenticating || switching
+    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Accounts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            accounts.forEach { summary ->
+                if (summary.active && !resumable) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AccountLetter(summary.login)
+                        Text(summary.login, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BadgeTag("Active")
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = !busy) { onSwitch(summary.id) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AccountLetter(summary.login)
+                            Text(summary.login, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { onRemove(summary) }, enabled = !busy) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Remove @${summary.login}")
+                        }
+                    }
+                }
+            }
+            if (switching) Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(if (resumable) "Connecting account…" else "Switching account…")
+            }
+            authError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            if (onAdd != null) OutlinedButton(onClick = onAdd, enabled = !switching, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                Text("Add account", Modifier.padding(start = 6.dp))
+            }
+        }
     }
 }
 
