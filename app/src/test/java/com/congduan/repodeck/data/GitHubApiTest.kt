@@ -223,6 +223,84 @@ class GitHubApiTest {
         assertEquals("/repos/demo/project/issues/comments/99", req.requestUrl!!.encodedPath)
     }
 
+    @Test fun branchesAndTagsListWithPagination() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""[{"name":"main","commit":{"sha":"abc123"}}]""")
+            .addHeader("Link", "<https://api.github.com/repos/demo/project/branches?page=2>; rel=\"next\""))
+        val branches = api.branches(repo, null, 1)
+        assertEquals("main", branches.items.single().name)
+        assertEquals("abc123", branches.items.single().commit.sha)
+        assertTrue(branches.hasNext)
+        var req = server.takeRequest()
+        assertEquals("/repos/demo/project/branches", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("1", req.requestUrl!!.queryParameter("page"))
+
+        server.enqueue(MockResponse().setBody("""[{"name":"v1.0.0","commit":{"sha":"def456"}}]"""))
+        val tags = api.tags(repo, null, 1)
+        assertEquals("v1.0.0", tags.items.single().name)
+        assertEquals("def456", tags.items.single().commit.sha)
+        assertFalse(tags.hasNext)
+        req = server.takeRequest()
+        assertEquals("/repos/demo/project/tags", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("1", req.requestUrl!!.queryParameter("page"))
+    }
+
+    @Test fun selectedRefIsSentForContentsFileAndReadme() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""[{"name":"a.txt","path":"a.txt","type":"file","size":2}]"""))
+        api.contents(repo, "", token = null, ref = "release/v1")
+        var req = server.takeRequest()
+        assertEquals("release/v1", req.requestUrl!!.queryParameter("ref"))
+
+        server.enqueue(MockResponse().setBody("""{"name":"a.txt","path":"a.txt","type":"file","size":2,"encoding":"base64","content":"aGk="}"""))
+        val entry = ContentEntry("a.txt", "a.txt", "file", 2, "base64", "aGk=")
+        api.fileEntry(repo, entry, token = null, ref = "feature/x")
+        req = server.takeRequest()
+        assertEquals("/repos/demo/project/contents/a.txt", req.requestUrl!!.encodedPath)
+        assertEquals("feature/x", req.requestUrl!!.queryParameter("ref"))
+
+        server.enqueue(MockResponse().setBody("""{"name":"README.md","path":"README.md","type":"file","size":2,"encoding":"base64","content":"aGk="}"""))
+        api.readmeEntry(repo, token = null, ref = "v1.0.0")
+        req = server.takeRequest()
+        assertEquals("/repos/demo/project/readme", req.requestUrl!!.encodedPath)
+        assertEquals("v1.0.0", req.requestUrl!!.queryParameter("ref"))
+
+        server.enqueue(MockResponse().setBody("""{"name":"README.md","path":"README.md","type":"file","size":2,"encoding":"base64","content":"aGk="}"""))
+        api.readmeEntry(repo, token = null)
+        req = server.takeRequest()
+        assertNull(req.requestUrl!!.queryParameter("ref"))
+    }
+
+    @Test fun updateFileUsesSelectedBranch() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project",
+            defaultBranch = "trunk")
+        server.enqueue(MockResponse().setBody("""{"content":{"path":"a.txt"}}"""))
+        api.updateFile(repo, "a.txt", "sha-2", "hi", "Update a.txt", "test-token", branch = "feature/x")
+        var req = server.takeRequest()
+        assertTrue(req.body.readUtf8().contains("\"branch\":\"feature/x\""))
+
+        server.enqueue(MockResponse().setBody("""{"content":{"path":"a.txt"}}"""))
+        api.updateFile(repo, "a.txt", "sha-2", "hi", "Update a.txt", "test-token", branch = null)
+        req = server.takeRequest()
+        assertTrue(req.body.readUtf8().contains("\"branch\":\"trunk\""))
+    }
+
+    @Test fun readmeAndFileHelpersForwardRefAndFileFallsBackToDefaultBranch() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project",
+            defaultBranch = "trunk")
+        val body = """{"name":"README.md","path":"README.md","type":"file","size":2,"encoding":"base64","content":"aGk="}"""
+        server.enqueue(MockResponse().setBody(body))
+        assertEquals("hi", api.readme(repo, token = null, ref = "v2"))
+        assertEquals("v2", server.takeRequest().requestUrl!!.queryParameter("ref"))
+
+        val entry = ContentEntry("a.txt", "a.txt", "file", 2, "base64", "aGk=")
+        server.enqueue(MockResponse().setBody("""{"name":"a.txt","path":"a.txt","type":"file","size":2,"encoding":"base64","content":"aGk="}"""))
+        assertEquals("hi", api.file(repo, entry, token = null))
+        assertEquals("trunk", server.takeRequest().requestUrl!!.queryParameter("ref"))
+    }
+
     @Test fun commentsReadAllowsAnonymousAccess() = runTest {
         val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
         server.enqueue(MockResponse().setBody("""[{"id":1,"body":"hi","user":{"login":"x"}}]"""))

@@ -10,7 +10,8 @@ The aim is a high-quality native GitHub client independent from the official app
 - [x] Native Markdown rendering for README/issue/PR/release bodies (headings, lists, tables, code blocks, quotes, images, links).
 - [x] Editing: issue/PR title, body and state; comments list/create/edit/delete; README and small text-file commits via the contents API.
 - [x] Native code syntax highlighting for fenced Markdown blocks and repository source files (language from fence info string or file extension), with light/dark palettes.
-- [ ] Branch/tag selection, full issue/PR discussions and notification routing.
+- [x] Branch/tag selection for README, directory/file browsing and commits; tags are read-only.
+- [ ] Full issue/PR discussions and notification routing.
 
 ## P1 · developer workflow
 - [ ] Pull request review, file-by-file diff, checks / statuses, explicit approve or merge confirmations.

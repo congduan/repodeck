@@ -97,4 +97,15 @@ data class InboxItem(
     @SerialName("updated_at") val updatedAt: String,
 )
 
+@Serializable
+data class RefCommit(val sha: String = "")
+
+@Serializable
+data class BranchRef(val name: String, val commit: RefCommit = RefCommit())
+
+@Serializable
+data class TagRef(val name: String, val commit: RefCommit = RefCommit())
+
+enum class RefKind { Branch, Tag }
+
 data class Page<T>(val items: List<T>, val hasNext: Boolean)

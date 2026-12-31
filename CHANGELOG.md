@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- Branch and tag selection in repository details: browse the README, directories and files at any branch or tag, and commit edits to the selected branch.
+- Read-only guard while viewing a tag, with a paged picker (100 per request) that marks the default branch.
+
+### Changed
+- README, file and contents requests now carry the selected ref; edits commit to the selected branch instead of always the default branch.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

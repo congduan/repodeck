@@ -616,13 +616,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     if (readmeEdit && d.readme != null) FileEditDialog(
         title = "Edit README", initial = d.readme.orEmpty(), mono = false, busy = d.writeBusy,
         placeholderMessage = "Update ${d.readmePath ?: "README.md"}",
+        branchHint = "Commits directly to GitHub on ${d.displayRef}.",
         onDismiss = { readmeEdit = false },
         onSave = { content, message -> readmeEdit = false; vm.saveReadme(content, message) })
     if (fileEdit && d.fileText != null) FileEditDialog(
         title = "Edit ${d.file?.name ?: "file"}", initial = d.fileText.orEmpty(), mono = true, busy = d.writeBusy,
         placeholderMessage = "Update ${d.file?.path.orEmpty()}",
+        branchHint = "Commits directly to GitHub on ${d.displayRef}.",
         onDismiss = { fileEdit = false },
         onSave = { content, message -> fileEdit = false; vm.saveFile(content, message) })
+    if (d.refsOpen) RefPickerDialog(d, vm)
 
     Column(modifier.fillMaxHeight()) {
         ScrollableTabRow(selectedTabIndex = d.tab.ordinal,
@@ -642,13 +645,30 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("README", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f))
-                            if (signedIn && d.readme != null && d.readmeSha != null) {
+                            TextButton(onClick = { vm.openRefPicker() }) {
+                                Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = "Branch or tag",
+                                    modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(d.displayRef, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (d.ref != null && d.refKind == RefKind.Tag) {
+                                    Box(Modifier.padding(start = 4.dp)) { BadgeTag("tag") }
+                                }
+                                Icon(Icons.Outlined.ExpandMore, contentDescription = "Choose branch or tag",
+                                    modifier = Modifier.size(18.dp))
+                            }
+                            if (signedIn && d.readme != null && d.readmeSha != null && !d.editingDisabled) {
                                 TextButton(onClick = { readmeEdit = true }, enabled = !d.writeBusy) {
                                     Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
                                     Text("Edit", Modifier.padding(start = 4.dp))
                                 }
                             }
                         }
+                    }
+                    if (d.editingDisabled && signedIn && d.readme != null && d.readmeSha != null) item {
+                        Text("Editing is disabled while viewing a tag.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
                     else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
@@ -657,8 +677,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 DetailTab.Code -> {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.AutoMirrored.Outlined.CallSplit, "Default branch", tint = MaterialTheme.colorScheme.primary)
-                            Text(d.repo.defaultBranch, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { vm.openRefPicker() }) {
+                                Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = "Branch or tag",
+                                    tint = MaterialTheme.colorScheme.primary)
+                                Text(d.displayRef, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 6.dp))
+                                if (d.refKind == RefKind.Tag) {
+                                    Box(Modifier.padding(start = 6.dp)) { BadgeTag("tag") }
+                                }
+                                Icon(Icons.Outlined.ExpandMore, contentDescription = "Choose branch or tag")
+                            }
                             if (d.path.isNotEmpty() || d.file != null) TextButton(onClick = { vm.back() }) { Text("Up") }
                         }
                         Text(d.file?.path ?: d.path.ifBlank { "/" }, style = MaterialTheme.typography.labelMedium,
@@ -670,9 +698,14 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                             CodeCard(d.fileText, CodeHighlighter.languageForFileName(d.file?.name))
                         }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
-                        if (d.fileText != null && d.file?.sha != null && signedIn) item {
+                        if (d.fileText != null && d.file?.sha != null && signedIn && !d.editingDisabled) item {
                             OutlinedButton(onClick = { fileEdit = true }, enabled = !d.writeBusy,
                                 modifier = Modifier.fillMaxWidth()) { Text("Edit file") }
+                        }
+                        if (d.editingDisabled && d.fileText != null && d.file?.sha != null && signedIn) item {
+                            Text("Editing is disabled while viewing a tag.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         item {
                             OutlinedButton(onClick = { openGitHub(context, d.file.htmlUrl) },
@@ -795,12 +828,83 @@ private fun TextBodyDialog(title: String, initial: String, busy: Boolean, onDism
 }
 
 @Composable
+private fun RefPickerDialog(d: DetailState, vm: DeckViewModel) {
+    AlertDialog(
+        onDismissRequest = { vm.closeRefPicker() },
+        title = { Text("Branch or tag") },
+        confirmButton = { TextButton(onClick = { vm.closeRefPicker() }) { Text("Close") } },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp)) {
+                if (d.refsError != null) {
+                    Text(d.refsError, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { vm.loadRefs(append = false) }) { Text("Retry") }
+                }
+                if (d.refsLoading && d.branches.isEmpty() && d.tags.isEmpty()) {
+                    LoadingPanel()
+                } else {
+                    LazyColumn {
+                        item {
+                            Text("Branches", style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        items(d.branches, key = { "b:" + it.name }) { branch ->
+                            RefRow(name = branch.name, kind = RefKind.Branch,
+                                selected = d.displayRef == branch.name && d.refKind == RefKind.Branch,
+                                default = branch.name == d.repo.defaultBranch,
+                                onClick = { vm.selectRef(branch.name, RefKind.Branch) })
+                        }
+                        item {
+                            Text("Tags", style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        if (d.tags.isEmpty()) item {
+                            Text("No tags", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        items(d.tags, key = { "t:" + it.name }) { tag ->
+                            RefRow(name = tag.name, kind = RefKind.Tag,
+                                selected = d.ref == tag.name && d.refKind == RefKind.Tag,
+                                default = false,
+                                onClick = { vm.selectRef(tag.name, RefKind.Tag) })
+                        }
+                        if (d.branchesNext || d.tagsNext) item {
+                            TextButton(onClick = { vm.loadRefs(append = true) }, enabled = !d.refsLoading) {
+                                Text(if (d.refsLoading) "Loading…" else "Load more")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun RefRow(name: String, kind: RefKind, selected: Boolean, default: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(if (kind == RefKind.Branch) Icons.AutoMirrored.Outlined.CallSplit else Icons.Outlined.Sell,
+                contentDescription = if (kind == RefKind.Branch) "Branch" else "Tag",
+                tint = MaterialTheme.colorScheme.primary)
+            Text(name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (default) BadgeTag("default")
+            if (selected) Icon(Icons.Outlined.Check, contentDescription = "Selected")
+        }
+    }
+}
+
+@Composable
 private fun FileEditDialog(
     title: String,
     initial: String,
     mono: Boolean,
     busy: Boolean,
     placeholderMessage: String,
+    branchHint: String,
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit,
 ) {
@@ -818,7 +922,7 @@ private fun FileEditDialog(
                 OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Content") },
                     enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
                     textStyle = TextStyle(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontSize = 13.sp))
-                Text("Commits directly to GitHub on this branch.", style = MaterialTheme.typography.labelSmall,
+                Text(branchHint, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

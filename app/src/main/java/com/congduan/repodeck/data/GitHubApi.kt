@@ -112,7 +112,8 @@ class GitHubApi internal constructor(
 
     private fun repoPath(owner: String, name: String, vararg rest: String) =
         listOf("repos", owner, name) + rest.toList()
-    private fun pageQuery(page: Int) = mapOf("page" to page.toString(), "per_page" to "30")
+    private fun pageQuery(page: Int, perPage: Int = 30) =
+        mapOf("page" to page.toString(), "per_page" to perPage.toString())
 
     suspend fun search(query: String, sort: String, page: Int, token: String?): Page<Repo> {
         val result = request(listOf("search", "repositories"), token,
@@ -150,43 +151,63 @@ class GitHubApi internal constructor(
             method = if (starred) "PUT" else "DELETE")
     }
 
-    suspend fun readmeEntry(repo: Repo, token: String?): ContentEntry? {
-        val r = request(repoPath(repo.owner.login, repo.name, "readme"), token, acceptNotFound = true)
+    suspend fun branches(repo: Repo, token: String?, page: Int): Page<BranchRef> {
+        val r = request(repoPath(repo.owner.login, repo.name, "branches"), token, pageQuery(page, 100))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun tags(repo: Repo, token: String?, page: Int): Page<TagRef> {
+        val r = request(repoPath(repo.owner.login, repo.name, "tags"), token, pageQuery(page, 100))
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun readmeEntry(repo: Repo, token: String?, ref: String? = null): ContentEntry? {
+        val query = if (ref != null) mapOf("ref" to ref) else emptyMap()
+        val r = request(repoPath(repo.owner.login, repo.name, "readme"), token, query, acceptNotFound = true)
         if (r.code == 404) return null
         return json.decodeFromString<ContentEntry>(r.body)
     }
 
-    suspend fun readme(repo: Repo, token: String?): String? = readmeEntry(repo, token)?.let { decodeText(it) }
+    suspend fun readme(repo: Repo, token: String?, ref: String? = null): String? =
+        readmeEntry(repo, token, ref)?.let { decodeText(it) }
 
-    suspend fun contents(repo: Repo, path: String, token: String?): List<ContentEntry> {
+    suspend fun contents(repo: Repo, path: String, token: String?, ref: String? = null): List<ContentEntry> {
         val parts = path.split('/').filter(String::isNotEmpty)
         val r = request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
-            mapOf("ref" to repo.defaultBranch))
+            mapOf("ref" to (ref ?: repo.defaultBranch)))
         return json.decodeFromString<List<ContentEntry>>(r.body)
     }
 
-    suspend fun fileEntry(repo: Repo, entry: ContentEntry, token: String?): ContentEntry {
+    suspend fun fileEntry(repo: Repo, entry: ContentEntry, token: String?, ref: String? = null): ContentEntry {
         if (entry.type != "file" || entry.size > MAX_TEXT_BYTES)
             throw IOException("This file is not available as a small text file.")
         val parts = entry.path.split('/').filter(String::isNotEmpty)
         val r = request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
-            mapOf("ref" to repo.defaultBranch))
+            mapOf("ref" to (ref ?: repo.defaultBranch)))
         val fetched = json.decodeFromString<ContentEntry>(r.body)
         decodeText(fetched)
         return fetched
     }
 
-    suspend fun file(repo: Repo, entry: ContentEntry, token: String?): String =
-        decodeText(fileEntry(repo, entry, token))
+    suspend fun file(repo: Repo, entry: ContentEntry, token: String?, ref: String? = null): String =
+        decodeText(fileEntry(repo, entry, token, ref))
 
     /** Commits UTF-8 text to the repository via the contents API. The caller reloads to verify. */
-    suspend fun updateFile(repo: Repo, path: String, sha: String, content: String, message: String, token: String) {
+    suspend fun updateFile(
+        repo: Repo,
+        path: String,
+        sha: String,
+        content: String,
+        message: String,
+        token: String,
+        branch: String? = null,
+    ) {
         val encoded = Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))
         val payload = buildJsonObject {
             put("message", message.ifBlank { "Update $path" })
             put("content", encoded)
             put("sha", sha)
-            put("branch", repo.defaultBranch)
+            put("branch", branch ?: repo.defaultBranch)
         }.toString()
         val parts = path.split('/').filter(String::isNotEmpty)
         request(repoPath(repo.owner.login, repo.name, "contents") + parts, token,
