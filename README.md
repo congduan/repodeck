@@ -10,7 +10,7 @@
 
 <img src="docs/assets/banner.svg" alt="RepoDeck banner" width="100%">
 
-[中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Requirements](docs/REQUIREMENTS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 > Developer preview · v0.5.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
 
@@ -56,7 +56,7 @@ Tokens go directly to the GitHub REST API, are never logged, and are stored only
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching, notification routing and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching, notification routing and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

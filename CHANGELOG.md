@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Docs
+- Add third-party requirements analysis (`docs/REQUIREMENTS.md`, 20 REQ items in P0/P1/P2) and wire the candidate list into `docs/ROADMAP.md`.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

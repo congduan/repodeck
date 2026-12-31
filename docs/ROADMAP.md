@@ -28,3 +28,34 @@ The aim is a high-quality native GitHub client independent from the official app
 
 ## Acceptance principle
 No mock repository metrics, false successful writes, leaked token/private cache, or a green CI claimed without test logs. Test ordinary user journeys and failures: token expiry, 403/429, offline, empty pagination, cancelled navigation, account switch, large/binary content and ambiguous writes.
+
+
+## 需求分析（三方评审建议）
+
+> 以下清单来自对 v0.5.0 源码的只读需求分析，完整场景、验收口径、涉及模块与工作量见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)。保留为候选池：每次推进从 P0 取一项，完成后再回到上面的里程碑勾选。
+
+### P0 · 候选（优先级最高）
+- [ ] **REQ-01** OAuth Device Authorization Flow 登录与 PAT 权限自检（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-02** 修复 Markdown 外链静默失效、相对路径基准与仓库内跳转回退栈（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-03** 通知收件箱深链路由与已读/筛选管理（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-05** 2GB 内存级代码/Markdown 渲染虚拟化与 Tab 滑动手势冲突修复（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-06** Material 3 设计系统收口、触控/字号合规、顶部减冗余与安全交互补齐（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-07** ViewModel 可测试性重构与真机验收基线落地（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+
+### P1 · 候选
+- [ ] **REQ-08** Pull Request 变更文件 Diff 阅读与元数据/CI Checks 状态（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-09** Pull Request Review 审批与显式确认合并（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-10** 新建 Issue 与标签/指派/里程碑展示及仓库内搜索筛选（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-11** Issue/PR 完整讨论体验（Reactions、引用回复、PR 行内评审评论与时间线）（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-12** Release 附件（APK 等）展示与系统下载器安全下载（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-13** 全局搜索扩展（Issue/PR/用户）、原生用户主页与个人列表筛选（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-14** 代码浏览进阶（Commit 历史、仓库内快速找文件、图片预览与新建文件）（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-15** Android App Links / 系统分享直达与完整简体中文本地化（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+
+### P2 · 候选
+- [ ] **REQ-16** GitHub Actions 工作流状态、Job 日志阅读与受控重跑（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-17** 外观主题设置、Material You 动态取色与阅读排版偏好（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-18** 平板/折叠屏自适应双栏（List-Detail）与键盘/TalkBack 无障碍完善（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-19** 可选省电后台通知轮询（WorkManager）与轻量桌面小组件（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [ ] **REQ-20** 可复现正式签名构建、F-Droid 评估与工程卫生治理（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
