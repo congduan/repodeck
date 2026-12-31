@@ -84,6 +84,7 @@ private data class ListSnapshot(
     val hasNext: Boolean = false,
     val query: String = "",
     val sort: String = "stars",
+    val inboxFilter: InboxFilter = InboxFilter.Unread,
 )
 
 data class DeckState(
@@ -100,6 +101,10 @@ data class DeckState(
     val profileNotice: String? = null,
     val repos: List<Repo> = emptyList(),
     val inbox: List<InboxItem> = emptyList(),
+    val inboxFilter: InboxFilter = InboxFilter.Unread,
+    val inboxBusy: Boolean = false,
+    val inboxNotice: String? = null,
+    val inboxExternalUrl: String? = null,
     val page: Int = 1,
     val hasNext: Boolean = false,
     val loading: Boolean = false,
@@ -128,6 +133,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val listCache = mutableMapOf<Destination, ListSnapshot>()
     private var refsJob: Job? = null
     private var linkJob: Job? = null
+    private var inboxJob: Job? = null
     private var detailGeneration = 0L
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
@@ -215,11 +221,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             linkJob?.cancel()
             token = candidate
             detailCache.clear(); listCache.clear()
-            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
             profileJob?.cancel(); accountJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, switching = false,
                 accounts = vault.summaries(), detail = null, detailStack = emptyList(), profileBusy = false, profileError = null, profileNotice = null,
-                repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
+                repos = emptyList(), inbox = emptyList(), inboxFilter = InboxFilter.Unread, inboxBusy = false,
+                inboxNotice = null, inboxExternalUrl = null, page = 1, hasNext = false, loading = false, error = null) }
             fetchList()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -232,7 +239,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val target = vault.accounts.firstOrNull { it.id == id } ?: return
         if (vault.activeId == id && state.value.account != null) return
         authJob?.cancel(); profileJob?.cancel(); accountJob?.cancel()
-        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
         sessionEpoch++
         detailGeneration++
         linkJob?.cancel()
@@ -241,7 +248,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         // The previous token stays installed until the new one is verified and persisted, so no request
         // can run with the target token while the UI still shows the previous account.
         mutable.update { it.copy(switching = true, authError = null, detail = null, detailStack = emptyList(),
-            repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
+            repos = emptyList(), inbox = emptyList(), inboxFilter = InboxFilter.Unread, inboxBusy = false,
+            inboxNotice = null, inboxExternalUrl = null, page = 1, hasNext = false,
             loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
         authJob = viewModelScope.launch {
             try {
@@ -253,12 +261,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 sessionEpoch++
                 detailGeneration++
                 linkJob?.cancel()
-                listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
                 profileJob?.cancel(); accountJob?.cancel()
                 detailCache.clear(); listCache.clear()
                 token = target.token
                 mutable.update { it.copy(account = user, switching = false, accounts = vault.summaries(),
-                    detail = null, detailStack = emptyList(), repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
+                    detail = null, detailStack = emptyList(), repos = emptyList(), inbox = emptyList(),
+                    inboxFilter = InboxFilter.Unread, inboxBusy = false, inboxNotice = null, inboxExternalUrl = null,
+                    page = 1, hasNext = false,
                     loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
                 fetchList()
             } catch (e: CancellationException) { throw e }
@@ -288,6 +298,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
         if (state.value.authenticating || state.value.switching) return
         authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        inboxJob?.cancel()
         profileJob?.cancel(); accountJob?.cancel()
         sessionEpoch++
         token = null
@@ -318,8 +329,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         linkJob?.cancel()
         listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
         if (current.destination != Destination.Account) {
-            listCache[current.destination] = ListSnapshot(current.repos, current.inbox, current.page,
-                current.hasNext, current.query, current.sort)
+            // A list that is still loading (or was cleared for a refresh) must not be cached as empty.
+            if (current.loading) listCache.remove(current.destination)
+            else listCache[current.destination] = ListSnapshot(current.repos, current.inbox, current.page,
+                current.hasNext, current.query, current.sort, current.inboxFilter)
         }
         detailCache.clear()
         val cached = if (destination == Destination.Account) null else listCache[destination]
@@ -331,6 +344,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 hasNext = cached?.hasNext ?: false,
                 query = cached?.query ?: it.query,
                 sort = cached?.sort ?: it.sort,
+                inboxFilter = cached?.inboxFilter ?: it.inboxFilter,
                 loading = false, error = null)
         }
         if (cached == null || destination == Destination.Account) fetchList()
@@ -378,7 +392,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         listJob = viewModelScope.launch {
             try {
                 if (dest == Destination.Inbox) {
-                    val data = api.inbox(checkNotNull(auth), page)
+                    val data = api.inbox(checkNotNull(auth), page, snapshot.inboxFilter)
                     if (epoch == sessionEpoch && state.value.destination == dest) {
                         mutable.update { it.copy(inbox = (it.inbox + data.items).distinctBy(InboxItem::id),
                             page = page, hasNext = data.hasNext, loading = false) }
@@ -941,6 +955,192 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 if (epoch == sessionEpoch) mutable.update {
                     it.copy(profileBusy = false, profileError = message(e))
                 }
+            }
+        }
+    }
+
+    // ---- Inbox management ----
+
+    fun setInboxFilter(filter: InboxFilter) {
+        if (state.value.inboxFilter == filter) return
+        listCache.remove(Destination.Inbox)
+        mutable.update {
+            it.copy(inboxFilter = filter, inbox = emptyList(), page = 1, hasNext = false,
+                error = null, inboxNotice = null, inboxExternalUrl = null)
+        }
+        fetchList()
+    }
+
+    fun clearInboxNotice() {
+        mutable.update { it.copy(inboxNotice = null, inboxExternalUrl = null) }
+    }
+
+    private fun inboxErrorMessage(e: Exception): String =
+        if (e is GitHubException) {
+            NotificationRoutes.notificationPermissionMessage(e.status, e.userMessage) ?: message(e)
+        } else message(e)
+
+    /** Drops the cached inbox after a server-side change and reflects it in the current list. */
+    private fun applyInboxRead(id: String) {
+        listCache.remove(Destination.Inbox)
+        mutable.update { s ->
+            val next = if (s.inboxFilter == InboxFilter.Unread) s.inbox.filterNot { it.id == id }
+            else s.inbox.map { if (it.id == id) it.copy(unread = false) else it }
+            s.copy(inbox = next)
+        }
+        if (state.value.destination == Destination.Inbox && state.value.inboxFilter == InboxFilter.Unread) fetchList()
+    }
+
+    fun markRead(item: InboxItem) {
+        val auth = token ?: return
+        if (state.value.inboxBusy) return
+        val epoch = sessionEpoch
+        mutable.update { it.copy(inboxBusy = true) }
+        inboxJob = viewModelScope.launch {
+            try {
+                api.markThreadRead(item.id, auth)
+                if (epoch == sessionEpoch) {
+                    mutable.update { it.copy(inboxBusy = false) }
+                    applyInboxRead(item.id)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update {
+                    it.copy(inboxBusy = false, inboxNotice = inboxErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun markAllRead() {
+        val auth = token ?: return
+        if (state.value.inboxBusy) return
+        val epoch = sessionEpoch
+        mutable.update { it.copy(inboxBusy = true) }
+        inboxJob = viewModelScope.launch {
+            try {
+                api.markAllRead(auth)
+                if (epoch == sessionEpoch) {
+                    listCache.remove(Destination.Inbox)
+                    mutable.update { s ->
+                        s.copy(inbox = s.inbox.map { it.copy(unread = false) }, inboxBusy = false)
+                    }
+                    if (state.value.destination == Destination.Inbox) fetchList()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update {
+                    it.copy(inboxBusy = false, inboxNotice = inboxErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun unsubscribe(item: InboxItem) {
+        val auth = token ?: return
+        if (state.value.inboxBusy) return
+        val epoch = sessionEpoch
+        mutable.update { it.copy(inboxBusy = true) }
+        inboxJob = viewModelScope.launch {
+            try {
+                api.setThreadSubscription(item.id, auth, ignored = true)
+                if (epoch == sessionEpoch) {
+                    listCache.remove(Destination.Inbox)
+                    mutable.update { s ->
+                        s.copy(inbox = s.inbox.filterNot { it.id == item.id },
+                            inboxBusy = false, inboxNotice = "Unsubscribed from thread.")
+                    }
+                    if (state.value.destination == Destination.Inbox && state.value.inboxFilter == InboxFilter.Unread) fetchList()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update {
+                    it.copy(inboxBusy = false, inboxNotice = inboxErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun openNotification(item: InboxItem) {
+        mutable.update { it.copy(inboxNotice = null, inboxExternalUrl = null) }
+        val route = NotificationRoutes.parse(item.subject, item.repository.fullName)
+        if (route is NotificationRoute.Unsupported) {
+            mutable.update {
+                it.copy(
+                    inboxNotice = "This notification (${item.subject.type}) cannot be opened in the app yet.",
+                    inboxExternalUrl = route.browserUrl,
+                )
+            }
+            return
+        }
+        val auth = token
+        val epoch = sessionEpoch
+        if (item.unread && auth != null) {
+            val markEpoch = epoch
+            inboxJob = viewModelScope.launch {
+                try {
+                    api.markThreadRead(item.id, auth)
+                    if (markEpoch == sessionEpoch) applyInboxRead(item.id)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    // A permission failure on the background mark-read still deserves a visible reason.
+                    if (markEpoch == sessionEpoch && e is GitHubException &&
+                        NotificationRoutes.notificationPermissionMessage(e.status, e.userMessage) != null
+                    ) {
+                        mutable.update { it.copy(inboxNotice = inboxErrorMessage(e)) }
+                    }
+                }
+            }
+        }
+        linkJob?.cancel()
+        val gen = detailGeneration
+        linkJob = viewModelScope.launch {
+            try {
+                var work: WorkItem? = null
+                var release: Release? = null
+                var failure: Exception? = null
+                when (route) {
+                    is NotificationRoute.Work -> {
+                        work = try { api.workItem(item.repository, route.number, auth) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { failure = e; null }
+                    }
+                    is NotificationRoute.Release -> {
+                        release = try { api.release(item.repository, route.id, auth) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { failure = e; null }
+                    }
+                    is NotificationRoute.Unsupported -> return@launch
+                }
+                if (gen != detailGeneration || epoch != sessionEpoch) return@launch
+                val failed = failure
+                if (failed != null) {
+                    // Keep the user in the inbox with a reason instead of silently opening the list view.
+                    mutable.update { it.copy(inboxNotice = "Could not open this notification: " + message(failed)) }
+                    return@launch
+                }
+                val next = when (route) {
+                    is NotificationRoute.Work -> DetailState(
+                        repo = item.repository,
+                        tab = if (route.pull || work?.pullRequest != null) DetailTab.Pulls else DetailTab.Issues,
+                        itemState = "all",
+                        selectedWork = work,
+                    )
+                    is NotificationRoute.Release -> DetailState(
+                        repo = item.repository,
+                        tab = DetailTab.Releases,
+                        selectedRelease = release,
+                    )
+                    is NotificationRoute.Unsupported -> return@launch
+                }
+                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                detailCache.clear()
+                switchDetail(next)
+                if (work != null) loadComments(work.number)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen == detailGeneration && epoch == sessionEpoch) mutable.update { it.copy(error = message(e)) }
             }
         }
     }

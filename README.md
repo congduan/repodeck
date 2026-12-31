@@ -17,7 +17,7 @@
 ## Experience
 
 - Discover popular repositories and search with GitHub query syntax; sort by stars, forks or updates; paginate results.
-- Browse personal repositories, starred repositories and unread notification threads after signing in.
+- Browse personal repositories, starred repositories and notification threads after signing in; tap a notification to jump straight to its Issue, pull request or Release detail, mark threads read, mark all read, unsubscribe, and filter by Unread / Participating / All.
 - Repository overview with native Markdown rendering — headings, emphasis, lists, task lists, tables, blockquotes, code blocks, links and images — plus directory browsing and small UTF-8 source files at any branch or tag; searchable Issue/PR lists with open/closed filters; release history.
 - Native syntax highlighting for fenced code blocks and source files (Kotlin, Java, Python, JavaScript/TypeScript, JSON, YAML, HTML/XML, CSS, SQL, Go, Rust, C-family, Shell and more) with light and dark palettes; unknown languages stay plain text.
 - Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the selected branch (contents API); tags are read-only.
@@ -56,7 +56,7 @@ Tokens go directly to the GitHub REST API, are never logged, and are stored only
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching, notification routing and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

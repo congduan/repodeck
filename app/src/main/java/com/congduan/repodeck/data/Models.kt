@@ -89,7 +89,12 @@ data class Release(
 )
 
 @Serializable
-data class InboxSubject(val title: String, val type: String)
+data class InboxSubject(
+    val title: String,
+    val type: String,
+    val url: String? = null,
+    @SerialName("latest_comment_url") val latestCommentUrl: String? = null,
+)
 
 @Serializable
 data class InboxItem(

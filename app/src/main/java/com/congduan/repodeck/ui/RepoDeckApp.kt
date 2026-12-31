@@ -200,6 +200,7 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
         return
     }
     val needsAccount = s.destination != Destination.Discover && s.account == null
+    val context = LocalContext.current
     LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp, 10.dp, 18.dp, 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -221,12 +222,25 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
             EmptyPanel("Make it yours", "Sign in to access your personal repositories, stars and notifications.",
                 Icons.Outlined.AccountCircle, "Sign in", { vm.go(Destination.Account) })
         } else {
+            if (s.destination == Destination.Inbox) {
+                item { InboxToolbar(s, vm) }
+                s.inboxNotice?.let { notice ->
+                    item { InboxNotice(notice, s.inboxExternalUrl, context, vm::clearInboxNotice) }
+                }
+            }
             if (s.error != null) item { ErrorPanel(s.error, vm::refresh) }
             if (s.loading && s.repos.isEmpty() && s.inbox.isEmpty()) item { LoadingPanel() }
             if (s.destination == Destination.Inbox) {
-                items(s.inbox, key = { it.id }) { inbox -> InboxCard(inbox) { vm.openRepo(inbox.repository) } }
+                items(s.inbox, key = { it.id }) { inbox ->
+                    InboxCard(inbox, s.inboxBusy, { vm.openNotification(inbox) }, { vm.markRead(inbox) }, { vm.unsubscribe(inbox) })
+                }
                 if (!s.loading && s.error == null && s.inbox.isEmpty()) item {
-                    EmptyPanel("You're caught up", "No unread notifications returned by GitHub.", Icons.Outlined.NotificationsNone)
+                    val message = when (s.inboxFilter) {
+                        InboxFilter.Unread -> "No unread notifications returned by GitHub."
+                        InboxFilter.Participating -> "No notifications where you are participating."
+                        InboxFilter.All -> "No notifications returned by GitHub."
+                    }
+                    EmptyPanel("You're caught up", message, Icons.Outlined.NotificationsNone)
                 }
             } else {
                 items(s.repos, key = { it.id }) { repo -> RepoCard(repo) { vm.openRepo(repo) } }
@@ -364,23 +378,91 @@ private fun BadgeTag(label: String) {
 }
 
 @Composable
-private fun InboxCard(item: InboxItem, onClick: () -> Unit) {
+private fun InboxToolbar(s: DeckState, vm: DeckViewModel) {
+    var confirmAll by remember { mutableStateOf(false) }
+    if (confirmAll) AlertDialog(
+        onDismissRequest = { confirmAll = false },
+        title = { Text("Mark all notifications as read?") },
+        text = { Text("This marks every thread in your GitHub notifications as read.") },
+        confirmButton = { TextButton(onClick = { confirmAll = false; vm.markAllRead() }) { Text("Mark all read") } },
+        dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = s.inboxFilter == InboxFilter.Unread,
+                onClick = { vm.setInboxFilter(InboxFilter.Unread) }, label = { Text("Unread") })
+            FilterChip(selected = s.inboxFilter == InboxFilter.Participating,
+                onClick = { vm.setInboxFilter(InboxFilter.Participating) }, label = { Text("Participating") })
+            FilterChip(selected = s.inboxFilter == InboxFilter.All,
+                onClick = { vm.setInboxFilter(InboxFilter.All) }, label = { Text("All") })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { confirmAll = true },
+                enabled = s.inbox.any { it.unread } && !s.inboxBusy) { Text("Mark all read") }
+            if (s.inboxBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+@Composable
+private fun InboxNotice(
+    notice: String,
+    externalUrl: String?,
+    context: android.content.Context,
+    onDismiss: () -> Unit,
+) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(notice, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+            if (externalUrl != null) TextButton(onClick = { openExternal(context, externalUrl) }) {
+                Text("Open on GitHub")
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Outlined.Close, contentDescription = "Dismiss")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxCard(
+    item: InboxItem,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onMarkRead: () -> Unit,
+    onUnsubscribe: () -> Unit,
+) {
     Card(onClick = onClick, shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top) {
-            Icon(if (item.subject.type == "PullRequest") Icons.AutoMirrored.Outlined.CallSplit else Icons.Outlined.NotificationsNone,
-                contentDescription = item.subject.type, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(item.repository.fullName, style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(item.subject.title, fontWeight = FontWeight.SemiBold)
-                Text("${item.reason} · ${item.updatedAt.take(10)}", style = MaterialTheme.typography.labelSmall)
-                Text("Open repository", color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium)
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top) {
+                val icon = when (item.subject.type) {
+                    "PullRequest" -> Icons.AutoMirrored.Outlined.CallSplit
+                    "Issue" -> Icons.Outlined.BugReport
+                    "Release" -> Icons.Outlined.NewReleases
+                    else -> Icons.Outlined.NotificationsNone
+                }
+                Icon(icon, contentDescription = item.subject.type, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.repository.fullName, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(item.subject.title, fontWeight = FontWeight.SemiBold)
+                    Text("${item.reason} · ${item.updatedAt.take(10)}", style = MaterialTheme.typography.labelSmall)
+                    Text(NotificationRoutes.destinationLabel(item.subject, item.repository.fullName),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (item.unread) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
             }
-            if (item.unread) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (item.unread) TextButton(onClick = onMarkRead, enabled = !busy) { Text("Mark read") }
+                TextButton(onClick = onUnsubscribe, enabled = !busy) { Text("Unsubscribe") }
+            }
         }
     }
 }

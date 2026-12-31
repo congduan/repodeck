@@ -17,7 +17,7 @@
 ## 功能
 
 - 发现/搜索公开仓库，支持 GitHub 搜索语法；按 Stars、更新时间、Fork 排序，列表分页。
-- 登录后浏览个人仓库、收藏与未读通知；收藏与取消收藏均由真实 API 确认。
+- 登录后浏览个人仓库、收藏与通知；点击通知可直达对应 Issue、PR 或 Release 详情，支持标为已读、全部已读、取消订阅，并按未读 / 参与 / 全部筛选；收藏与取消收藏均由真实 API 确认。
 - 仓库概览、README 原生 Markdown 渲染（标题、强调、列表、任务列表、表格、引用、代码块、链接与图片）、任意分支或标签的目录与小体积 UTF-8 源文件浏览；Issue/PR 列表与开关状态筛选；Release 历史。
 - 原生代码语法高亮：Markdown 围栏代码块与仓库源文件（Kotlin、Java、Python、JavaScript/TypeScript、JSON、YAML、HTML/XML、CSS、SQL、Go、Rust、C 系、Shell 等），深浅色各一套配色；未知语言保持纯文本。
 - 编辑能力：修改 Issue/PR 标题、正文与开关状态；读取、发表、编辑、删除自己的评论；编辑 README 或任意小体积 UTF-8 文件并直接提交到所选分支（contents API）；标签模式下只读。
@@ -56,7 +56,7 @@ APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行
 
 ## 状态与路线图
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、Room 离线缓存、通知路由以及真机验收。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
+见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、Room 离线缓存以及真机验收。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
 
 ## 参与贡献
 

@@ -159,10 +159,29 @@ class GitHubApi internal constructor(
         return Page(json.decodeFromString(r.body), r.next)
     }
 
-    suspend fun inbox(token: String, page: Int): Page<InboxItem> {
-        val r = request(listOf("notifications"), token, pageQuery(page) + mapOf("all" to "false"))
+    suspend fun inbox(token: String, page: Int, filter: InboxFilter = InboxFilter.Unread): Page<InboxItem> {
+        val r = request(listOf("notifications"), token, pageQuery(page) + filter.query())
         return Page(json.decodeFromString(r.body), r.next)
     }
+
+    suspend fun markThreadRead(threadId: String, token: String) {
+        if (threadId.isBlank()) throw IOException("Invalid notification id.")
+        request(listOf("notifications", "threads", threadId), token, method = "PATCH")
+    }
+
+    suspend fun markAllRead(token: String) {
+        request(listOf("notifications"), token, method = "PUT")
+    }
+
+    suspend fun setThreadSubscription(threadId: String, token: String, ignored: Boolean) {
+        if (threadId.isBlank()) throw IOException("Invalid notification id.")
+        val payload = buildJsonObject { put("ignored", ignored) }.toString()
+        request(listOf("notifications", "threads", threadId, "subscription"), token,
+            method = "PUT", body = payload)
+    }
+
+    suspend fun release(repo: Repo, id: Long, token: String?): Release =
+        json.decodeFromString(request(repoPath(repo.owner.login, repo.name, "releases", id.toString()), token).body)
 
     suspend fun repo(owner: String, name: String, token: String?): Repo =
         json.decodeFromString(request(repoPath(owner, name), token).body)

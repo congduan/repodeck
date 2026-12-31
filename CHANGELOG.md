@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Links in README, issue, pull request and comment bodies that are not `github.com` addresses (official docs, external sites, `mailto:`) now open in the system browser or mail client instead of doing nothing; `javascript:`, `data:`, `vbscript:`, `file:`, `content:`, `intent:` and `tel:` links are still rejected, and `github.com` addresses that have no in-app route fall back to the browser.
 
 ### Added
+- Notification inbox deep links: tapping an Issue, pull request or Release notification opens the matching discussion or release detail in the app and back returns to the inbox; unsupported notification types show a notice with an optional GitHub browser link.
+- Inbox read and subscription management: mark a thread read, mark all notifications read (with confirmation) and unsubscribe from a thread, plus Unread / Participating / All filters. Changing notifications requires a classic PAT with the `notifications` scope; a 403 explains the token requirement.
 - In-app link navigation keeps a bounded history (up to 8 entries): following a link to another repository or issue and pressing back returns to the previous repository with its loaded content, and only then closes the repository.
 - Same-document `#anchor` links in Markdown now scroll to the matching heading inside the reading card; heading slugs follow GitHub rules and duplicate headings receive `-1`, `-2` suffixes.
 - Markdown files opened from the Code tab (`.md`, `.markdown`) render as native Markdown instead of plain source text, while the Edit file action keeps editing the raw document.

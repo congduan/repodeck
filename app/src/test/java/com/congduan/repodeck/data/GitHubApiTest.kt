@@ -328,6 +328,98 @@ class GitHubApiTest {
         assertTrue(body.contains("\"blog\":\"https://x.example\""))
     }
 
+    @Test fun inboxFilterSendsExpectedQueryParameters() = runTest {
+        server.enqueue(MockResponse().setBody("[]"))
+        api.inbox("test-token", 1, InboxFilter.Unread)
+        var req = server.takeRequest()
+        assertEquals("/notifications", req.requestUrl!!.encodedPath)
+        assertEquals("false", req.requestUrl!!.queryParameter("all"))
+        assertNull(req.requestUrl!!.queryParameter("participating"))
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setBody("[]"))
+        api.inbox("test-token", 2, InboxFilter.Participating)
+        req = server.takeRequest()
+        assertEquals("/notifications", req.requestUrl!!.encodedPath)
+        assertEquals("true", req.requestUrl!!.queryParameter("all"))
+        assertEquals("true", req.requestUrl!!.queryParameter("participating"))
+        assertEquals("2", req.requestUrl!!.queryParameter("page"))
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setBody("[]"))
+        api.inbox("test-token", 1, InboxFilter.All)
+        req = server.takeRequest()
+        assertEquals("true", req.requestUrl!!.queryParameter("all"))
+        assertNull(req.requestUrl!!.queryParameter("participating"))
+    }
+
+    @Test fun markThreadReadPatchesThreadAndAccepts205() = runTest {
+        server.enqueue(MockResponse().setResponseCode(205))
+        api.markThreadRead("42", "test-token")
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/notifications/threads/42", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+    }
+
+    @Test fun markThreadReadRejectsBlankIdWithoutNetwork() = runTest {
+        try {
+            api.markThreadRead("  ", "test-token")
+            fail("Expected IOException")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message.orEmpty().contains("Invalid notification id"))
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun markAllReadPutsNotifications() = runTest {
+        server.enqueue(MockResponse().setResponseCode(205))
+        api.markAllRead("test-token")
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/notifications", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        api.markAllRead("test-token")
+        assertEquals("PUT", server.takeRequest().method)
+    }
+
+    @Test fun setThreadSubscriptionPutsIgnoredBody() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        api.setThreadSubscription("42", "test-token", ignored = true)
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/notifications/threads/42/subscription", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+        assertTrue(req.body.readUtf8().contains("\"ignored\":true"))
+    }
+
+    @Test fun releaseFetchesSingleRelease() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":987,"tag_name":"v1.0.0","html_url":"https://github.com/demo/project/releases/tag/v1.0.0"}"""))
+        val release = api.release(repo, 987, "test-token")
+        assertEquals(987L, release.id)
+        assertEquals("v1.0.0", release.tagName)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/releases/987", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+    }
+
+    @Test fun notificationWrite403ThrowsWithoutLeakingToken() = runTest {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"test-token"}"""))
+        try {
+            api.markThreadRead("42", "test-token")
+            fail("Expected 403")
+        } catch (e: GitHubException) {
+            assertEquals(403, e.status)
+            assertFalse(e.message.orEmpty().contains("test-token"))
+            assertFalse(e.userMessage.contains("test-token"))
+        }
+    }
+
     @Test fun workItemFetchesIssueOrPullByNumber() = runTest {
         val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
         server.enqueue(MockResponse().setBody(
