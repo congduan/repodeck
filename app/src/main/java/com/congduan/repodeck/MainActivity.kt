@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             RepoDeckTheme {
-                val vm: DeckViewModel = viewModel()
+                val vm: DeckViewModel = viewModel(factory = DeckViewModel.factory(application))
                 RepoDeckApp(vm)
             }
         }

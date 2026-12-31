@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- `DeckViewModel` now receives its GitHub API, credential store and IO dispatcher through the constructor (wired by a `ViewModelProvider.Factory` in `MainActivity`), and in-app github.com link routing moved to the pure-JVM `LinkPolicy.githubRoute` parser. No user-visible behavior change.
+
+### Tests
+- New JVM suite `DeckViewModelTest` (12 cases): blank-token rejection without network, sign-in success and 401 message, multi-account switch success with content reset and failure rollback to the previous account, sign-out promotion of the next saved account and vault wipe for the last one, list cache restore without refetch plus refresh invalidation, in-app link navigation and back-stack restore, tag read-only guard (no write requests), 403 rate-limit / 409 conflict / 429 messages, and stale list responses dropped after an account switch. Plus `LinkPolicyTest` cases for the github.com route parser (scheme-relative input, percent-encoded host, numeric-port check, segment-split-before-decode) and the bounded back stack.
+
 ### Fixed
 - Links in README, issue, pull request and comment bodies that are not `github.com` addresses (official docs, external sites, `mailto:`) now open in the system browser or mail client instead of doing nothing; `javascript:`, `data:`, `vbscript:`, `file:`, `content:`, `intent:` and `tel:` links are still rejected, and `github.com` addresses that have no in-app route fall back to the browser.
 
@@ -16,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Relative links and images resolve against the directory of the document being read (`README.md`, nested README paths and Markdown files), normalizing `./` and `../` segments and preserving query strings and fragments.
 
 ### Docs
+- Add a reusable on-device acceptance checklist (`docs/DEVICE_ACCEPTANCE.md`: device matrix, light/dark, tablet, accessibility, weak/offline network, token expiry, binary/oversized files, multi-account privacy); every item stays unchecked until it is observed on real hardware.
 - Add third-party requirements analysis (`docs/REQUIREMENTS.md`, 20 REQ items in P0/P1/P2) and wire the candidate list into `docs/ROADMAP.md`.
 
 ## [0.5.0] - 2026-12-31

@@ -1,12 +1,15 @@
 package com.congduan.repodeck.ui
 
 import android.app.Application
-import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.congduan.repodeck.data.*
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,9 +117,11 @@ data class DeckState(
 )
 
 /** One immutable StateFlow; cancellation and session epochs prevent stale/private results leaking on account changes. */
-class DeckViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = GitHubApi()
-    private val store = TokenStore(application)
+class DeckViewModel(
+    private val api: GitHubApi,
+    private val store: CredentialStore,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
     private var token: String? = null
     private var vault = AccountVault()
     private var sessionEpoch = 0L
@@ -144,8 +149,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             // Hold sign-in until the saved vault has loaded so a new token cannot overwrite it.
             mutable.update { it.copy(authenticating = true) }
             try {
-                val saved = withContext(Dispatchers.IO) { store.readVault() }
-                val legacy = if (saved.accounts.isEmpty()) withContext(Dispatchers.IO) { store.readLegacyToken() } else null
+                val saved = withContext(ioDispatcher) { store.readVault() }
+                val legacy = if (saved.accounts.isEmpty()) withContext(ioDispatcher) { store.readLegacyToken() } else null
                 val active = saved.active()
                 if (saved.accounts.isNotEmpty() && active != null) {
                     vault = saved
@@ -173,7 +178,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
      * Serializes vault read-modify-write on the IO dispatcher so concurrent account changes cannot
      * resurrect a removed token or drop a newly saved one. Keystore failures report as false.
      */
-    private suspend fun mutateVault(block: (AccountVault) -> AccountVault): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun mutateVault(block: (AccountVault) -> AccountVault): Boolean = withContext(ioDispatcher) {
         try {
             vaultLock.withLock {
                 val updated = block(vault)
@@ -186,7 +191,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Removes the active account and promotes the next saved one, or wipes the vault when it was the last. */
-    private suspend fun removeActiveAccount(): Pair<Boolean, StoredAccount?> = withContext(Dispatchers.IO) {
+    private suspend fun removeActiveAccount(): Pair<Boolean, StoredAccount?> = withContext(ioDispatcher) {
         try {
             vaultLock.withLock {
                 val updated = vault.remove(vault.activeId ?: -1L)
@@ -1160,12 +1165,10 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Opens github.com repository links inside the app. Returns false for external or unknown URLs. */
     fun openInternalLink(url: String): Boolean {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        val segs = uri.pathSegments.filter { it.isNotBlank() }
-        if (!LinkPolicy.isInAppRoute(uri.host, segs)) return false
-        val owner = segs[0]
-        val name = segs[1].removeSuffix(".git")
-        val kind = segs.getOrNull(2)?.lowercase()
+        val route = LinkPolicy.githubRoute(url) ?: return false
+        val owner = route.owner
+        val name = route.name
+        val kind = route.kind
         val auth = token
         val epoch = sessionEpoch
         linkJob?.cancel()
@@ -1175,7 +1178,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 val repo = api.repo(owner, name, auth)
                 if (gen != detailGeneration || epoch != sessionEpoch) return@launch
                 val workKinds = setOf("issues", "pull", "pulls")
-                val number = if (kind in workKinds) segs.getOrNull(3)?.toIntOrNull() else null
+                val number = if (kind in workKinds) route.rest.getOrNull(0)?.toIntOrNull() else null
                 val item = number?.let {
                     try { api.workItem(repo, it, auth) }
                     catch (e: CancellationException) { throw e }
@@ -1194,8 +1197,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     "blob", "tree" -> {
-                        val ref = segs.getOrNull(3)
-                        val path = segs.drop(4).joinToString("/")
+                        val ref = route.rest.getOrNull(0)
+                        val path = route.rest.drop(1).joinToString("/")
                         DetailState(
                             repo = repo,
                             tab = DetailTab.Code,
@@ -1223,5 +1226,11 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return true
+    }
+
+    companion object {
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { DeckViewModel(GitHubApi(), TokenStore(application)) }
+        }
     }
 }

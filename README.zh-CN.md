@@ -12,7 +12,7 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [需求清单](docs/REQUIREMENTS.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.6.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.7.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 
@@ -46,7 +46,7 @@ APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行
 |---|---|
 | `ui/` | Compose 页面、单一不可变 `StateFlow` ViewModel、生命周期感知收集、可取消任务、跨账号会话代际隔离 |
 | `data/` | 可取消 OkHttp 的 GitHub REST 传输层、类型化 Kotlin Serialization 模型、输入边界校验、Keystore AES-GCM 凭据存储 |
-| `test/` | MockWebServer 校验分页、Authorization 头、显式写方法、重定向、限流与二进制/非法内容拒绝 |
+| `test/` | MockWebServer 校验分页、Authorization 头、显式写方法、重定向、限流与二进制/非法内容拒绝；JVM ViewModel 测试覆盖登录、账号切换与回滚、登出、列表缓存、应用内链接回退栈、只读标签与错误提示 |
 
 ## 认证与隐私
 
@@ -56,7 +56,7 @@ APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行
 
 ## 状态与路线图
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、Room 离线缓存以及真机验收。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
+见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)、[docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、Room 离线缓存以及真机验收；ViewModel 已改为构造注入并由 JVM 单测覆盖，真机走查清单可直接用于实机执行。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
 
 ## 参与贡献
 

@@ -4,7 +4,7 @@ The aim is a high-quality native GitHub client independent from the official app
 
 ## P0 · verified core experience
 - [x] Green CI (unit tests, lint, debug APK artifact) with the APK checked via `aapt`/`apksigner`.
-- [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks.
+- [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks. Reusable checklist: [docs/DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md) (all items unchecked until executed on real hardware).
 - [ ] OAuth device authorization with a registered client ID, safe user code polling, expiry and revocation handling; no client secret in Android.
 - [x] Account switching across multiple saved accounts (encrypted vault, verified switch, per-session content reset).
 - [ ] Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
@@ -44,7 +44,8 @@ No mock repository metrics, false successful writes, leaked token/private cache,
 - [ ] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-05** 2GB 内存级代码/Markdown 渲染虚拟化与 Tab 滑动手势冲突修复（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-06** Material 3 设计系统收口、触控/字号合规、顶部减冗余与安全交互补齐（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
-- [ ] **REQ-07** ViewModel 可测试性重构与真机验收基线落地（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [x] **REQ-07** ViewModel 可测试性重构与真机验收基线落地（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成（随下一版本发布）：`CredentialStore` 接口 + `DeckViewModel` 构造注入（`GitHubApi`、凭据存储、IO 调度器）与 `factory`，应用内链接路由解析移至纯 JVM 的 `LinkPolicy.githubRoute`（行为不变）；新增 `DeckViewModelTest` 12 个 JVM 单测（登录校验与 401、空白令牌不发请求、多账号切换失败回滚、登出顺位接管与清库、列表缓存命中与刷新失效、应用内链接跳转与回退栈、Tag 只读保护、403 限流 / 409 冲突 / 429 提示、切换账号后丢弃过期响应）及 `LinkPolicyTest` 路由解析用例；真机走查清单见 [docs/DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md)（基线已落地；实机执行未勾选，仍归 P0「Install/debug APK on phone…」项跟踪）。
 
 ### P1 · 候选
 - [ ] **REQ-08** Pull Request 变更文件 Diff 阅读与元数据/CI Checks 状态（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）

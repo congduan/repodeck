@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** AES/GCM with non-exportable Android Keystore key. Only ciphertext persists. */
-class TokenStore(context: Context) {
+class TokenStore(context: Context) : CredentialStore {
     private val prefs = context.getSharedPreferences("repo_deck_credentials", Context.MODE_PRIVATE)
     private val alias = "repodeck.token.v1"
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -28,7 +28,7 @@ class TokenStore(context: Context) {
         }.generateKey()
     }
 
-    fun readVault(): AccountVault {
+    override fun readVault(): AccountVault {
         val iv = prefs.getString("vault_iv", null) ?: return AccountVault()
         val ciphertext = prefs.getString("vault_ct", null) ?: return AccountVault()
         return try {
@@ -37,7 +37,7 @@ class TokenStore(context: Context) {
         } catch (_: Exception) { clearAll(); AccountVault() }
     }
 
-    fun writeVault(vault: AccountVault): Boolean {
+    override fun writeVault(vault: AccountVault): Boolean {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val data = cipher.doFinal(AccountVault.encode(vault).encodeToByteArray())
@@ -49,7 +49,7 @@ class TokenStore(context: Context) {
             .commit()
     }
 
-    fun readLegacyToken(): String? {
+    override fun readLegacyToken(): String? {
         val iv = prefs.getString("iv", null) ?: return null
         val ciphertext = prefs.getString("ciphertext", null) ?: return null
         return try {
@@ -57,7 +57,7 @@ class TokenStore(context: Context) {
         } catch (_: Exception) { clearAll(); null }
     }
 
-    fun clearAll(): Boolean {
+    override fun clearAll(): Boolean {
         // Removing either the ciphertext or the key makes the old token unrecoverable.
         val removedCiphertext = prefs.edit().clear().commit()
         val removedKey = runCatching { keyStore().deleteEntry(alias) }.isSuccess

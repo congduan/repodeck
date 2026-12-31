@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Requirements](docs/REQUIREMENTS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.6.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap. RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.7.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -46,7 +46,7 @@ The APK is written to `app/build/outputs/apk/debug/`. GitHub Actions runs the sa
 |---|---|
 | `ui/` | Compose screens, one immutable `StateFlow` ViewModel, lifecycle-aware collection, cancelable jobs, session epochs across account boundaries |
 | `data/` | GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage |
-| `test/` | MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits and binary/invalid content rejection |
+| `test/` | MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits and binary/invalid content rejection; JVM ViewModel tests for sign-in, account switching and rollback, sign-out, list cache, in-app link back stack, read-only tags and error messaging |
 
 ## Authentication & privacy
 
@@ -56,7 +56,7 @@ Tokens go directly to the GitHub REST API, are never logged, and are stored only
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching and physical-device acceptance. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md), [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching and physical-device acceptance; the ViewModel is constructor-injected and covered by JVM unit tests, and the device checklist is ready for real-hardware runs. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

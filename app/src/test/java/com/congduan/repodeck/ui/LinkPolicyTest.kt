@@ -180,6 +180,128 @@ class LinkPolicyTest {
     }
 
     @Test
+    fun githubRouteParsesRepoAndSubRoutes() {
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("https://github.com/demo/sample"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", "issues", listOf("12")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/issues/12"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", "pull", listOf("7")),
+            LinkPolicy.githubRoute("https://www.github.com/demo/sample/pull/7"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", "blob", listOf("main", "a", "b.kt")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/blob/main/a/b.kt"),
+        )
+    }
+
+    @Test
+    fun githubRouteSplitsEncodedPathBeforeDecoding() {
+        assertEquals(
+            GithubRoute("demo", "sample", "blob", listOf("feature/fix", "a.kt")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/blob/feature%2Ffix/a.kt"),
+        )
+        assertNull(LinkPolicy.githubRoute("https://github.com/demo/sample/issues%2F7"))
+        assertEquals(
+            GithubRoute("demo", "sample", "pull", listOf("7")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/pull/7"),
+        )
+    }
+
+    @Test
+    fun githubRouteDecodesUtf8Segments() {
+        assertEquals(
+            GithubRoute("demo", "sample", "tree", listOf("main", "中文")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/tree/main/%E4%B8%AD%E6%96%87"),
+        )
+    }
+
+    @Test
+    fun githubRouteAcceptsLenientUrls() {
+        assertEquals(
+            GithubRoute("demo", "sample", "blob", listOf("main", "a b.txt")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/blob/main/a b.txt"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", "issues", listOf("7")),
+            LinkPolicy.githubRoute("https://github.com/demo/sample/issues/7?q=%ZZ"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("https://github.com/demo/sample"),
+        )
+    }
+
+    @Test
+    fun githubRouteRejectsSchemelessAndReservedLinks() {
+        assertNull(LinkPolicy.githubRoute("github.com/demo/sample"))
+        assertNull(LinkPolicy.githubRoute("https://github.com/orgs/x/y"))
+        assertNull(LinkPolicy.githubRoute("https://example.com/demo/sample"))
+    }
+
+    @Test
+    fun githubRouteAcceptsSchemeRelativeUrls() {
+        assertEquals(
+            GithubRoute("demo", "sample", "pull", listOf("7")),
+            LinkPolicy.githubRoute("//github.com/demo/sample/pull/7"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("//github.com/demo/sample"),
+        )
+        assertNull(LinkPolicy.githubRoute("//example.com/demo/sample"))
+    }
+
+    @Test
+    fun githubRouteDecodesPercentEncodedHost() {
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("https://%67ithub.com/demo/sample"),
+        )
+        assertEquals(
+            GithubRoute("demo", "sample", "issues", listOf("12")),
+            LinkPolicy.githubRoute("https://%67ithub.com/demo/sample/issues/12"),
+        )
+    }
+
+    @Test
+    fun githubRouteRejectsNonNumericPortAndKeepsNumericPorts() {
+        assertNull(LinkPolicy.githubRoute("https://github.com:abc/demo/sample"))
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("https://github.com:443/demo/sample"),
+        )
+    }
+
+    @Test
+    fun githubRouteIgnoresQueryString() {
+        assertEquals(
+            GithubRoute("demo", "sample", null, emptyList()),
+            LinkPolicy.githubRoute("https://github.com/demo/sample?tab=readme"),
+        )
+    }
+
+    @Test
+    fun classifyAgreesWithGithubRouteForInAppIssueLink() {
+        val url = "https://github.com/demo/sample/issues/7"
+        assertEquals(LinkTarget.Internal(url), LinkPolicy.classify(url))
+        assertTrue(LinkPolicy.githubRoute(url) != null)
+    }
+
+    @Test
+    fun githubRouteRejectsExternalAndReservedLinks() {
+        assertNull(LinkPolicy.githubRoute("https://example.com/demo/sample"))
+        assertNull(LinkPolicy.githubRoute("javascript:alert(1)"))
+        assertNull(LinkPolicy.githubRoute("https://github.com/orgs/x/y"))
+        assertNull(LinkPolicy.githubRoute("https://github.com/demo/sample/wiki/Page"))
+        assertNull(LinkPolicy.githubRoute("https://github.com/demo"))
+    }
+
+    @Test
     fun inAppRouteHostAndSegmentsAreCaseInsensitive() {
         assertTrue(route("/OWNER/REPO", host = "GitHub.com"))
         assertTrue(route("/OWNER/REPO/ISSUES", host = "GitHub.com"))
