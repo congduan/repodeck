@@ -20,7 +20,7 @@ sealed interface MdInline {
 enum class MdAlign { Start, Center, End }
 
 sealed interface MdBlock {
-    data class Heading(val level: Int, val inline: List<MdInline>) : MdBlock
+    data class Heading(val level: Int, val inline: List<MdInline>, val anchor: String = "") : MdBlock
     data class Paragraph(val inline: List<MdInline>) : MdBlock
     data class CodeBlock(val language: String?, val code: String) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
@@ -60,9 +60,42 @@ object MarkdownParser {
         val slice = if (truncated) normalized.take(maxChars) else normalized
         val ctx = ParseContext(linkBase, imageBase)
         val lines = preprocess(slice, ctx)
-        return ParsedMarkdown(BlockParser(ctx).parse(lines), truncated)
+        val blocks = BlockParser(ctx).parse(lines)
+        return ParsedMarkdown(assignHeadingAnchors(blocks, mutableMapOf()), truncated)
     }
 }
+
+/** Builds a GitHub-style heading slug: lowercase, keep letters/digits/`-`/`_`, whitespace to `-`. */
+internal fun headingSlug(text: String): String {
+    val sb = StringBuilder()
+    var pendingDash = false
+    for (ch in text.trim().lowercase()) {
+        when {
+            ch.isLetterOrDigit() || ch == '-' || ch == '_' -> {
+                if (pendingDash && sb.isNotEmpty()) sb.append('-')
+                pendingDash = false
+                sb.append(ch)
+            }
+            ch.isWhitespace() -> if (sb.isNotEmpty()) pendingDash = true
+            else -> Unit
+        }
+    }
+    return sb.toString().ifEmpty { "section" }
+}
+
+private fun assignHeadingAnchors(blocks: List<MdBlock>, counts: MutableMap<String, Int>): List<MdBlock> =
+    blocks.map { block ->
+        when (block) {
+            is MdBlock.Heading -> {
+                val base = headingSlug(plainInline(block.inline))
+                val seen = counts.getOrDefault(base, 0)
+                counts[base] = seen + 1
+                block.copy(anchor = if (seen == 0) base else "$base-$seen")
+            }
+            is MdBlock.Quote -> block.copy(blocks = assignHeadingAnchors(block.blocks, counts))
+            else -> block
+        }
+    }
 
 internal class ParseContext(val linkBase: String? = null, val imageBase: String? = null) {
     val links = mutableMapOf<String, String>()
@@ -77,7 +110,11 @@ internal fun resolveUrl(raw: String, base: String?, image: Boolean = false): Str
     cleanUrl(dest)?.let { return it }
     val lower = dest.lowercase()
     if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")) return null
-    if (dest.startsWith("#")) return null
+    if (dest.startsWith("#")) {
+        if (image) return null
+        val frag = dest.substring(1)
+        return if (frag.isEmpty()) null else "#$frag"
+    }
     val schemeMatch = EXPLICIT_SCHEME_RE.find(dest)
     if (schemeMatch != null) {
         val scheme = schemeMatch.value.dropLast(1).lowercase()
@@ -85,9 +122,32 @@ internal fun resolveUrl(raw: String, base: String?, image: Boolean = false): Str
     }
     if (dest.startsWith("//")) return cleanUrl("https:$dest")
     val b = base ?: return null
-    val path = dest.substringBefore('#').removePrefix("./").removePrefix("/")
-    val fragment = if (dest.contains('#')) "#" + dest.substringAfter('#') else ""
-    return if (path.isEmpty()) b + fragment else "${b.trimEnd('/')}/$path$fragment"
+    val suffixAt = dest.indexOfFirst { it == '?' || it == '#' }
+    val pathPart = if (suffixAt < 0) dest else dest.substring(0, suffixAt)
+    val suffix = if (suffixAt < 0) "" else dest.substring(suffixAt)
+    val baseClean = b.substringBefore('#').substringBefore('?')
+    val schemeIdx = baseClean.indexOf("://")
+    val prefix: String
+    val basePath: String
+    if (schemeIdx >= 0) {
+        val hostStart = schemeIdx + 3
+        val hostEnd = baseClean.indexOf('/', hostStart).let { if (it < 0) baseClean.length else it }
+        prefix = baseClean.substring(0, hostEnd)
+        basePath = baseClean.substring(hostEnd)
+    } else {
+        prefix = ""
+        basePath = baseClean
+    }
+    val segments = ArrayDeque<String>()
+    basePath.split('/').forEach { if (it.isNotEmpty()) segments.addLast(it) }
+    pathPart.split('/').forEach { seg ->
+        when (seg) {
+            "", "." -> Unit
+            ".." -> if (segments.isNotEmpty()) segments.removeLast()
+            else -> segments.addLast(seg)
+        }
+    }
+    return "$prefix/${segments.joinToString("/")}$suffix"
 }
 
 internal fun isDangerousUrl(raw: String): Boolean {

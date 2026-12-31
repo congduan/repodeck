@@ -56,6 +56,14 @@ object LinkPolicy {
         is LinkTarget.External -> target.url
         LinkTarget.Blocked -> null
     }
+
+    /** Returns (linkBase, imageBase) for a document at [path] (null/blank = repository root). */
+    fun repositoryDocBases(fullName: String, ref: String, path: String?): Pair<String, String> {
+        val dir = path.orEmpty().substringBeforeLast('/', "").trim('/')
+        val suffix = if (dir.isEmpty()) "" else "/$dir"
+        return "https://github.com/$fullName/blob/$ref$suffix" to
+            "https://raw.githubusercontent.com/$fullName/$ref$suffix"
+    }
 }
 
 /** Keeps the newest [limit] entries, dropping the oldest when the stack overflows. */

@@ -159,12 +159,78 @@ class MarkdownParserTest {
     }
 
     @Test
-    fun disallowedSchemesAndPureAnchorsDoNotBecomeLinks() {
+    fun disallowedSchemesAreRejectedAndPureAnchorsResolve() {
         val md = "[tel](tel:123) [file](file:///x) [content](content://x) [ftp](ftp://x) [anchor](#section)"
         val parsed = MarkdownParser.parse(md, linkBase = "https://github.com/o/r/blob/main")
         val paragraph = parsed.blocks.single() as MdBlock.Paragraph
-        assertTrue(texts(paragraph.inline).all { it.url == null })
+        val links = texts(paragraph.inline).associate { it.text to it.url }
+        assertNull(links["tel"])
+        assertNull(links["file"])
+        assertNull(links["content"])
+        assertNull(links["ftp"])
+        assertEquals("#section", links["anchor"])
         assertTrue(paragraph.inline.none { it is MdInline.Image })
+
+        val withoutBase = parse("[anchor](#section)").blocks.single() as MdBlock.Paragraph
+        assertTrue(texts(withoutBase.inline).any { it.text == "anchor" && it.url == "#section" })
+    }
+
+    @Test
+    fun headingSlugsAreGeneratedAndDeduplicated() {
+        assertEquals("hello-world", headingSlug("Hello, World!"))
+        assertEquals("hello-bold-code", headingSlug("Hello **bold** `code`"))
+        assertEquals("中文-标题", headingSlug("中文 标题!"))
+        assertEquals("section", headingSlug("   "))
+
+        val md = buildString {
+            appendLine("# Hello, World!")
+            appendLine()
+            appendLine("## Hello **bold** `code`")
+            appendLine()
+            appendLine("### Hello, World!")
+            appendLine()
+            appendLine("#### Hello, World!")
+            appendLine()
+            appendLine("Setext")
+            appendLine("======")
+            appendLine()
+            appendLine("> ## Quoted Heading")
+        }
+        val blocks = MarkdownParser.parse(md).blocks
+        val headings = blocks.filterIsInstance<MdBlock.Heading>()
+        assertEquals(listOf("hello-world", "hello-bold-code", "hello-world-1", "hello-world-2", "setext"),
+            headings.map { it.anchor })
+        val quote = blocks.filterIsInstance<MdBlock.Quote>().single()
+        val quoted = quote.blocks.filterIsInstance<MdBlock.Heading>().single()
+        assertEquals("quoted-heading", quoted.anchor)
+    }
+
+    @Test
+    fun relativePathsNormalizeDotSegmentsAgainstDocumentDirectory() {
+        val linkBase = "https://github.com/o/r/blob/main/docs"
+        val imageBase = "https://raw.githubusercontent.com/o/r/main/docs"
+        val md = "[up](../README.md) [same](./guide.md) [norm](../docs/../LICENSE) [deep](../../LICENSE) " +
+            "[frag](guide.md#setup) [query](guide.md?plain=1#top) [abs](./a/b/../c.md) " +
+            "![img](./img.png) ![up](../assets/x.png)"
+        val parsed = MarkdownParser.parse(md, linkBase = linkBase, imageBase = imageBase)
+        val paragraph = parsed.blocks.single() as MdBlock.Paragraph
+        val links = texts(paragraph.inline).associate { it.text to it.url }
+        assertEquals("https://github.com/o/r/blob/main/README.md", links["up"])
+        assertEquals("https://github.com/o/r/blob/main/docs/guide.md", links["same"])
+        assertEquals("https://github.com/o/r/blob/main/LICENSE", links["norm"])
+        assertEquals("https://github.com/o/r/blob/LICENSE", links["deep"])
+        assertEquals("https://github.com/o/r/blob/main/docs/guide.md#setup", links["frag"])
+        assertEquals("https://github.com/o/r/blob/main/docs/guide.md?plain=1#top", links["query"])
+        assertEquals("https://github.com/o/r/blob/main/docs/a/c.md", links["abs"])
+        val images = paragraph.inline.filterIsInstance<MdInline.Image>().associate { it.alt to it.url }
+        assertEquals("https://raw.githubusercontent.com/o/r/main/docs/img.png", images["img"])
+        assertEquals("https://raw.githubusercontent.com/o/r/main/assets/x.png", images["up"])
+
+        val root = MarkdownParser.parse(
+            "[n](docs/../LICENSE)",
+            linkBase = "https://github.com/o/r/blob/main",
+        ).blocks.single() as MdBlock.Paragraph
+        assertTrue(texts(root.inline).any { it.url == "https://github.com/o/r/blob/main/LICENSE" })
     }
 
     @Test

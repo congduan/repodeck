@@ -95,6 +95,26 @@ class LinkPolicyTest {
     }
 
     @Test
+    fun repositoryDocBasesUseDocumentDirectory() {
+        assertEquals(
+            "https://github.com/o/r/blob/main" to "https://raw.githubusercontent.com/o/r/main",
+            LinkPolicy.repositoryDocBases("o/r", "main", "README.md"),
+        )
+        assertEquals(
+            "https://github.com/o/r/blob/main" to "https://raw.githubusercontent.com/o/r/main",
+            LinkPolicy.repositoryDocBases("o/r", "main", null),
+        )
+        assertEquals(
+            "https://github.com/o/r/blob/main/docs" to "https://raw.githubusercontent.com/o/r/main/docs",
+            LinkPolicy.repositoryDocBases("o/r", "main", "docs/README.md"),
+        )
+        assertEquals(
+            "https://github.com/o/r/blob/main/docs" to "https://raw.githubusercontent.com/o/r/main/docs",
+            LinkPolicy.repositoryDocBases("o/r", "main", "docs/guide.md"),
+        )
+    }
+
+    @Test
     fun pushBoundedKeepsOrderBelowLimit() {
         val result = pushBounded(listOf("a", "b"), "c", limit = 8)
         assertEquals(listOf("a", "b", "c"), result)

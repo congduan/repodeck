@@ -661,8 +661,8 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     val signedIn = account != null
     var readmeEdit by remember { mutableStateOf(false) }
     var fileEdit by remember { mutableStateOf(false) }
-    val linkBase = "https://github.com/${d.repo.fullName}/blob/${d.displayRef}"
-    val imageBase = "https://raw.githubusercontent.com/${d.repo.fullName}/${d.displayRef}"
+    val (linkBase, imageBase) = LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, null)
+    val (readmeLinkBase, readmeImageBase) = LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, d.readmePath)
     val openLink: (String) -> Unit = { url ->
         if (!vm.openInternalLink(url)) openExternal(context, url)
     }
@@ -823,7 +823,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                     if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
                     else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
-                    else item { ReadingCard(d.readme ?: "No README is available for this repository.", linkBase, imageBase, openLink) }
+                    else item { ReadingCard(d.readme ?: "No README is available for this repository.", readmeLinkBase, readmeImageBase, openLink) }
                 }
                 DetailTab.Code -> {
                     item {
@@ -846,7 +846,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     if (d.file != null) {
                         if (d.loading) item { LoadingPanel() }
                         else if (d.fileText != null) item {
-                            CodeCard(d.fileText, CodeHighlighter.languageForFileName(d.file?.name))
+                            val fileName = d.file?.name.orEmpty().lowercase(Locale.ROOT)
+                            val isMarkdown = fileName.endsWith(".md") || fileName.endsWith(".markdown")
+                            if (isMarkdown) {
+                                val (fileLinkBase, fileImageBase) = LinkPolicy.repositoryDocBases(
+                                    d.repo.fullName, d.displayRef, d.file?.path,
+                                )
+                                ReadingCard(d.fileText!!, fileLinkBase, fileImageBase, openLink)
+                            } else {
+                                CodeCard(d.fileText, CodeHighlighter.languageForFileName(d.file?.name))
+                            }
                         }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
                         if (d.fileText != null && d.file?.sha != null && signedIn && !d.editingDisabled) item {

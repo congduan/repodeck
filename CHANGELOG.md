@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - In-app link navigation keeps a bounded history (up to 8 entries): following a link to another repository or issue and pressing back returns to the previous repository with its loaded content, and only then closes the repository.
+- Same-document `#anchor` links in Markdown now scroll to the matching heading inside the reading card; heading slugs follow GitHub rules and duplicate headings receive `-1`, `-2` suffixes.
+- Markdown files opened from the Code tab (`.md`, `.markdown`) render as native Markdown instead of plain source text, while the Edit file action keeps editing the raw document.
+- Relative links and images resolve against the directory of the document being read (`README.md`, nested README paths and Markdown files), normalizing `./` and `../` segments and preserving query strings and fragments.
 
 ### Docs
 - Add third-party requirements analysis (`docs/REQUIREMENTS.md`, 20 REQ items in P0/P1/P2) and wire the candidate list into `docs/ROADMAP.md`.

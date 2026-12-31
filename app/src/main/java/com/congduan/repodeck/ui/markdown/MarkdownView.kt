@@ -1,4 +1,8 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.text.ExperimentalTextApi::class)
+@file:OptIn(
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    androidx.compose.ui.text.ExperimentalTextApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+)
 
 package com.congduan.repodeck.ui.markdown
 
@@ -21,6 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -34,7 +40,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
+import kotlinx.coroutines.launch
+import java.net.URLDecoder
 
 /** Optional handler so host screens can intercept links for in-app navigation. */
 internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** Heading anchor targets registered by the current Markdown card. */
+private val LocalAnchorTargets = staticCompositionLocalOf<MutableMap<String, BringIntoViewRequester>> { mutableMapOf() }
 
 /** Native Markdown card used for READMEs, issue/PR bodies and release notes. */
 @Composable
@@ -74,7 +87,27 @@ fun MarkdownCard(
 ) {
     val parsed = remember(source, linkBase, imageBase) { MarkdownParser.parse(source, linkBase = linkBase, imageBase = imageBase) }
     val scheme = MaterialTheme.colorScheme
-    CompositionLocalProvider(LocalMarkdownLinkHandler provides onLinkClick) {
+    val anchorTargets = remember(parsed) { mutableMapOf<String, BringIntoViewRequester>() }
+    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    val wrappedLink: (String) -> Unit = { url ->
+        if (url.startsWith("#")) {
+            val raw = url.substring(1)
+            val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+            val candidates = listOf(raw, decoded)
+            val target = candidates.firstNotNullOfOrNull { slug -> anchorTargets[slug] }
+                ?: candidates.firstNotNullOfOrNull { slug ->
+                    anchorTargets.entries.firstOrNull { it.key.equals(slug, ignoreCase = true) }?.value
+                }
+            if (target != null) scope.launch { target.bringIntoView() }
+        } else {
+            if (onLinkClick != null) onLinkClick(url) else uriHandler.openUri(url)
+        }
+    }
+    CompositionLocalProvider(
+        LocalMarkdownLinkHandler provides wrappedLink,
+        LocalAnchorTargets provides anchorTargets,
+    ) {
     Surface(
         modifier = modifier,
         color = if (compact) Color.Transparent else scheme.surface,
@@ -104,20 +137,30 @@ fun MarkdownCard(
 private fun BlockView(block: MdBlock) {
     val scheme = MaterialTheme.colorScheme
     when (block) {
-        is MdBlock.Heading -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val style = when (block.level) {
-                1 -> MaterialTheme.typography.headlineSmall
-                2 -> MaterialTheme.typography.titleLarge
-                3 -> MaterialTheme.typography.titleMedium
-                else -> MaterialTheme.typography.titleSmall
+        is MdBlock.Heading -> {
+            val req = remember(block.anchor) { BringIntoViewRequester() }
+            val targets = LocalAnchorTargets.current
+            SideEffect {
+                if (block.anchor.isNotEmpty()) targets[block.anchor] = req
             }
-            Text(
-                text = inlineText(block.inline),
-                style = style,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-            )
-            if (block.level <= 2) HorizontalDivider(color = scheme.outlineVariant)
+            Column(
+                Modifier.bringIntoViewRequester(req),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val style = when (block.level) {
+                    1 -> MaterialTheme.typography.headlineSmall
+                    2 -> MaterialTheme.typography.titleLarge
+                    3 -> MaterialTheme.typography.titleMedium
+                    else -> MaterialTheme.typography.titleSmall
+                }
+                Text(
+                    text = inlineText(block.inline),
+                    style = style,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
+                )
+                if (block.level <= 2) HorizontalDivider(color = scheme.outlineVariant)
+            }
         }
 
         is MdBlock.Paragraph -> Text(
