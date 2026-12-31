@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -245,17 +247,33 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
 private fun SearchArea(s: DeckState, vm: DeckViewModel) {
     var input by remember(s.query) { mutableStateOf(s.query) }
     val focus = LocalFocusManager.current
-    OutlinedTextField(value = input, onValueChange = { input = it },
-        placeholder = { Text("Search repositories, language:rust…") },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        trailingIcon = {
-            IconButton(onClick = { focus.clearFocus(); vm.search(input) }) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Search")
+    val submit = { focus.clearFocus(); vm.search(input) }
+    Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (input.isEmpty()) Text("Search repositories, language:rust…", maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BasicTextField(value = input, onValueChange = { input = it.replace("\n", " ") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    modifier = Modifier.fillMaxWidth())
             }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.search(input) }),
-        singleLine = true, shape = RoundedCornerShape(17.dp), modifier = Modifier.fillMaxWidth())
+            if (input.isNotEmpty()) IconButton(onClick = { input = "" }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(17.dp))
+            }
+            IconButton(onClick = { submit() }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Search", modifier = Modifier.size(19.dp))
+            }
+        }
+    }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = s.sort == "stars", onClick = { vm.changeSort("stars") }, label = { Text("Most stars") })
@@ -470,7 +488,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.4.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.4.2 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

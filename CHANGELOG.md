@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-31
+
+### Changed
+- Compact single-line repository search field (44 dp) with clear button.
+
 ## [0.4.1] - 2026-12-31
 
 ### Added
