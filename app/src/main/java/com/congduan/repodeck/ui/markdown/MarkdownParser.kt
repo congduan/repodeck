@@ -68,6 +68,8 @@ internal class ParseContext(val linkBase: String? = null, val imageBase: String?
     val links = mutableMapOf<String, String>()
 }
 
+private val EXPLICIT_SCHEME_RE = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
 /** Resolves absolute and relative URLs against a base; rejects script/data schemes. */
 internal fun resolveUrl(raw: String, base: String?, image: Boolean = false): String? {
     val dest = raw.trim().trim('<', '>').trim()
@@ -75,6 +77,12 @@ internal fun resolveUrl(raw: String, base: String?, image: Boolean = false): Str
     cleanUrl(dest)?.let { return it }
     val lower = dest.lowercase()
     if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("vbscript:")) return null
+    if (dest.startsWith("#")) return null
+    val schemeMatch = EXPLICIT_SCHEME_RE.find(dest)
+    if (schemeMatch != null) {
+        val scheme = schemeMatch.value.dropLast(1).lowercase()
+        if (scheme != "http" && scheme != "https" && scheme != "mailto") return null
+    }
     if (dest.startsWith("//")) return cleanUrl("https:$dest")
     val b = base ?: return null
     val path = dest.substringBefore('#').removePrefix("./").removePrefix("/")

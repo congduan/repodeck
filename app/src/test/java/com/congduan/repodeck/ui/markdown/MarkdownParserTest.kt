@@ -157,4 +157,26 @@ class MarkdownParserTest {
         assertTrue(paragraph.inline.none { it is MdInline.Image })
         assertTrue(paragraph.inline.filterIsInstance<MdInline.Text>().any { it.text == "guide" && it.url == null })
     }
+
+    @Test
+    fun disallowedSchemesAndPureAnchorsDoNotBecomeLinks() {
+        val md = "[tel](tel:123) [file](file:///x) [content](content://x) [ftp](ftp://x) [anchor](#section)"
+        val parsed = MarkdownParser.parse(md, linkBase = "https://github.com/o/r/blob/main")
+        val paragraph = parsed.blocks.single() as MdBlock.Paragraph
+        assertTrue(texts(paragraph.inline).all { it.url == null })
+        assertTrue(paragraph.inline.none { it is MdInline.Image })
+    }
+
+    @Test
+    fun allowedSchemesAndRelativeLinksStillResolve() {
+        val md = "[a](docs/a.md) [b](./docs/a.md) [c](//example.com/x) [d](mailto:a@b.c) [e](https://example.com)"
+        val parsed = MarkdownParser.parse(md, linkBase = "https://github.com/o/r/blob/main")
+        val paragraph = parsed.blocks.single() as MdBlock.Paragraph
+        val links = texts(paragraph.inline).associate { it.text to it.url }
+        assertEquals("https://github.com/o/r/blob/main/docs/a.md", links["a"])
+        assertEquals("https://github.com/o/r/blob/main/docs/a.md", links["b"])
+        assertEquals("https://example.com/x", links["c"])
+        assertEquals("mailto:a@b.c", links["d"])
+        assertEquals("https://example.com", links["e"])
+    }
 }

@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- Links in README, issue, pull request and comment bodies that are not `github.com` addresses (official docs, external sites, `mailto:`) now open in the system browser or mail client instead of doing nothing; `javascript:`, `data:`, `vbscript:`, `file:`, `content:`, `intent:` and `tel:` links are still rejected, and `github.com` addresses that have no in-app route fall back to the browser.
+
+### Added
+- In-app link navigation keeps a bounded history (up to 8 entries): following a link to another repository or issue and pressing back returns to the previous repository with its loaded content, and only then closes the repository.
+
 ### Docs
 - Add third-party requirements analysis (`docs/REQUIREMENTS.md`, 20 REQ items in P0/P1/P2) and wire the candidate list into `docs/ROADMAP.md`.
 

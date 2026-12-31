@@ -37,6 +37,8 @@ No mock repository metrics, false successful writes, leaked token/private cache,
 ### P0 · 候选（优先级最高）
 - [ ] **REQ-01** OAuth Device Authorization Flow 登录与 PAT 权限自检（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-02** 修复 Markdown 外链静默失效、相对路径基准与仓库内跳转回退栈（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成 v0.5.1：外链按 http(s)/mailto 白名单交由系统应用打开（危险协议仍拦截）；仓库内跳转有界回退栈（上限 8，恢复已加载内容不重发请求）。
+  - 待做：按当前阅读文件所在目录计算相对路径基准；`#section` 锚点滚动定位。
 - [ ] **REQ-03** 通知收件箱深链路由与已读/筛选管理（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-05** 2GB 内存级代码/Markdown 渲染虚拟化与 Tab 滑动手势冲突修复（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）

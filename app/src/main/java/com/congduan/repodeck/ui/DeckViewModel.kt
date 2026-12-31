@@ -60,6 +60,7 @@ data class DetailState(
     val branchesNext: Boolean = false,
     val tagsNext: Boolean = false,
     val refsError: String? = null,
+    val linkEntry: Boolean = false,
 ) {
     val displayRef: String get() = ref ?: repo.defaultBranch
     val editingDisabled: Boolean get() = ref != null && refKind == RefKind.Tag
@@ -104,6 +105,7 @@ data class DeckState(
     val loading: Boolean = false,
     val error: String? = null,
     val detail: DetailState? = null,
+    val detailStack: List<DetailState> = emptyList(),
 )
 
 /** One immutable StateFlow; cancellation and session epochs prevent stale/private results leaking on account changes. */
@@ -125,6 +127,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     private val detailCache = mutableMapOf<String, DetailSnapshot>()
     private val listCache = mutableMapOf<Destination, ListSnapshot>()
     private var refsJob: Job? = null
+    private var linkJob: Job? = null
+    private var detailGeneration = 0L
     private val mutable = MutableStateFlow(DeckState())
     val state = mutable.asStateFlow()
 
@@ -207,12 +211,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             val stored = mutateVault { it.upsert(StoredAccount(user.id, user.login, candidate)) }
             if (!stored) throw IOException("Could not store credentials.")
             sessionEpoch++
+            detailGeneration++
+            linkJob?.cancel()
             token = candidate
             detailCache.clear(); listCache.clear()
             listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
             profileJob?.cancel(); accountJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, switching = false,
-                accounts = vault.summaries(), detail = null, profileBusy = false, profileError = null, profileNotice = null,
+                accounts = vault.summaries(), detail = null, detailStack = emptyList(), profileBusy = false, profileError = null, profileNotice = null,
                 repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false, loading = false, error = null) }
             fetchList()
         } catch (e: CancellationException) { throw e }
@@ -228,11 +234,13 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         authJob?.cancel(); profileJob?.cancel(); accountJob?.cancel()
         listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
         sessionEpoch++
+        detailGeneration++
+        linkJob?.cancel()
         val epoch = sessionEpoch
         detailCache.clear(); listCache.clear()
         // The previous token stays installed until the new one is verified and persisted, so no request
         // can run with the target token while the UI still shows the previous account.
-        mutable.update { it.copy(switching = true, authError = null, detail = null,
+        mutable.update { it.copy(switching = true, authError = null, detail = null, detailStack = emptyList(),
             repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
             loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
         authJob = viewModelScope.launch {
@@ -243,12 +251,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                 if (epoch != sessionEpoch) return@launch
                 // Content fetched with the previous token while verification ran must not survive the switch.
                 sessionEpoch++
+                detailGeneration++
+                linkJob?.cancel()
                 listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
                 profileJob?.cancel(); accountJob?.cancel()
                 detailCache.clear(); listCache.clear()
                 token = target.token
                 mutable.update { it.copy(account = user, switching = false, accounts = vault.summaries(),
-                    detail = null, repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
+                    detail = null, detailStack = emptyList(), repos = emptyList(), inbox = emptyList(), page = 1, hasNext = false,
                     loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
                 fetchList()
             } catch (e: CancellationException) { throw e }
@@ -304,6 +314,8 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     fun go(destination: Destination) {
         val current = state.value
         if (current.destination == destination && current.detail == null && current.loading) return
+        detailGeneration++
+        linkJob?.cancel()
         listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
         if (current.destination != Destination.Account) {
             listCache[current.destination] = ListSnapshot(current.repos, current.inbox, current.page,
@@ -312,7 +324,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         detailCache.clear()
         val cached = if (destination == Destination.Account) null else listCache[destination]
         mutable.update {
-            it.copy(destination = destination, detail = null,
+            it.copy(destination = destination, detail = null, detailStack = emptyList(),
                 repos = cached?.repos ?: emptyList(),
                 inbox = cached?.inbox ?: emptyList(),
                 page = cached?.page ?: 1,
@@ -326,7 +338,9 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     fun search(query: String) {
         listCache.remove(Destination.Discover)
-        mutable.update { it.copy(query = query.trim(), destination = Destination.Discover, detail = null) }
+        detailGeneration++
+        linkJob?.cancel()
+        mutable.update { it.copy(query = query.trim(), destination = Destination.Discover, detail = null, detailStack = emptyList()) }
         fetchList()
     }
 
@@ -405,16 +419,20 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openRepo(repo: Repo) {
+        detailGeneration++
+        linkJob?.cancel()
         detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
         detailCache.clear()
-        mutable.update { it.copy(detail = DetailState(repo)) }
+        mutable.update { it.copy(detail = DetailState(repo), detailStack = emptyList()) }
         loadDetail()
     }
 
     fun closeRepo() {
+        detailGeneration++
+        linkJob?.cancel()
         detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
         detailCache.clear()
-        mutable.update { it.copy(detail = null) }
+        mutable.update { it.copy(detail = null, detailStack = emptyList()) }
     }
 
     fun selectDetailTab(tab: DetailTab) {
@@ -432,6 +450,7 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
             file = cached?.file, fileText = cached?.fileText,
             work = cached?.work ?: emptyList(), releases = cached?.releases ?: emptyList(),
             page = cached?.page ?: 1, hasNext = cached?.hasNext ?: false,
+            linkEntry = false,
         )) }
         if (cached == null) loadDetail()
     }
@@ -531,28 +550,32 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(detail = it.detail?.copy(
             path = nextPath, file = nextFile,
             fileText = cached?.fileText, entries = cached?.entries ?: emptyList(),
-            loading = false, error = null,
+            loading = false, error = null, linkEntry = false,
         )) }
         if (cached == null) loadDetail()
     }
 
     fun back(): Boolean {
         val d = state.value.detail ?: return false
+        // A pending in-app link must not open after the user leaves the current view.
+        linkJob?.cancel()
+        detailGeneration++
+        val linkRoot = d.linkEntry
         when {
-            d.selectedWork != null -> {
+            !linkRoot && d.selectedWork != null -> {
                 commentJob?.cancel()
                 mutable.update { it.copy(detail = d.copy(selectedWork = null, comments = emptyList(),
                     commentsLoading = false, commentsPage = 1, commentsNext = false)) }
             }
-            d.selectedRelease != null -> mutable.update { it.copy(detail = d.copy(selectedRelease = null)) }
-            d.file != null -> {
+            !linkRoot && d.selectedRelease != null -> mutable.update { it.copy(detail = d.copy(selectedRelease = null)) }
+            !linkRoot && d.file != null -> {
                 savedSnapshot(d)
                 val cached = detailCache[detailKey(d, filePath = "")]
                 mutable.update { it.copy(detail = d.copy(file = null, fileText = cached?.fileText,
                     entries = cached?.entries ?: emptyList(), error = null)) }
                 if (cached == null) loadDetail()
             }
-            d.tab == DetailTab.Code && d.path.isNotEmpty() -> {
+            !linkRoot && d.tab == DetailTab.Code && d.path.isNotEmpty() -> {
                 savedSnapshot(d)
                 val parent = d.path.substringBeforeLast('/', "")
                 val cached = detailCache[detailKey(d, path = parent, filePath = "")]
@@ -560,7 +583,29 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                     entries = cached?.entries ?: emptyList(), file = null, fileText = null)) }
                 if (cached == null) loadDetail()
             }
-            else -> closeRepo()
+            else -> {
+                val stack = state.value.detailStack
+                if (stack.isNotEmpty()) {
+                    detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                    // A snapshot taken while its content was still loading cannot resume on its own.
+                    val previous = stack.last()
+                    val resumeDetail = previous.loading || previous.writeBusy || previous.starBusy
+                    val resumeWork = previous.writeBusy && previous.selectedWork != null
+                    val resumeComments = (previous.commentsLoading || previous.writeBusy) &&
+                        previous.selectedWork != null
+                    val resumeRefs = previous.refsLoading
+                    val visible = previous.copy(loading = false, starBusy = false, writeBusy = false,
+                        writeError = null, writeNotice = null, commentsLoading = false, refsLoading = false,
+                        error = null)
+                    mutable.update { it.copy(detail = visible, error = null,
+                        detailStack = stack.dropLast(1)) }
+                    // An interrupted write may or may not have reached the server: re-read instead of replaying.
+                    if (resumeDetail) loadDetail()
+                    if (resumeWork) previous.selectedWork?.let { refreshSelectedWork(it.number) }
+                    if (resumeComments) previous.selectedWork?.let { loadComments(it.number, append = false) }
+                    if (resumeRefs) loadRefs()
+                } else closeRepo()
+            }
         }
         return true
     }
@@ -568,12 +613,12 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
     fun showWork(item: WorkItem) {
         mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item,
             comments = emptyList(), commentsPage = 1, commentsNext = false, commentsLoading = false,
-            writeError = null, writeNotice = null)) }
+            writeError = null, writeNotice = null, linkEntry = false)) }
         loadComments(item.number, append = false)
     }
 
     fun showRelease(release: Release) {
-        mutable.update { it.copy(detail = it.detail?.copy(selectedRelease = release)) }
+        mutable.update { it.copy(detail = it.detail?.copy(selectedRelease = release, linkEntry = false)) }
     }
 
     fun refreshDetail() {
@@ -742,6 +787,26 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Re-reads a selected issue/PR after an interrupted write; the write itself is never replayed. */
+    private fun refreshSelectedWork(number: Int) {
+        val auth = token
+        val d = state.value.detail ?: return
+        val epoch = sessionEpoch
+        writeJob?.cancel()
+        writeJob = viewModelScope.launch {
+            try {
+                val fresh = api.workItem(d.repo, number, auth)
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == d.repo.id && cur.selectedWork?.number == number)
+                        s.copy(detail = cur.copy(selectedWork = fresh.copy(pullRequest = cur.selectedWork.pullRequest)))
+                    else s
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { }
+        }
+    }
+
     fun loadComments(number: Int, append: Boolean = false) {
         val d = state.value.detail ?: return
         if (d.commentsLoading && append) return
@@ -882,52 +947,56 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- In-app link navigation ----
 
+    // Transient flags are kept here so the restore path can tell which reads to resume; it clears them.
+    private fun snapshot(d: DetailState): DetailState =
+        d.copy(writeError = null, writeNotice = null, error = null)
+
+    private fun switchDetail(newDetail: DetailState) {
+        mutable.update { s ->
+            val stack = s.detail?.let { pushBounded(s.detailStack, snapshot(it)) } ?: s.detailStack
+            s.copy(error = null, detailStack = stack, detail = newDetail.copy(linkEntry = true))
+        }
+    }
+
     /** Opens github.com repository links inside the app. Returns false for external or unknown URLs. */
     fun openInternalLink(url: String): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        val host = uri.host?.lowercase() ?: return false
-        if (host != "github.com" && host != "www.github.com") return false
         val segs = uri.pathSegments.filter { it.isNotBlank() }
-        if (segs.size < 2) return false
-        val reserved = setOf(
-            "features", "topics", "collections", "explore", "search", "settings", "notifications",
-            "issues", "pulls", "marketplace", "sponsors", "login", "join", "about", "pricing",
-            "security", "enterprise", "organizations", "codespaces", "new", "orgs", "apps",
-        )
-        if (segs[0].lowercase() in reserved) return false
+        if (!LinkPolicy.isInAppRoute(uri.host, segs)) return false
         val owner = segs[0]
         val name = segs[1].removeSuffix(".git")
         val kind = segs.getOrNull(2)?.lowercase()
         val auth = token
         val epoch = sessionEpoch
-        viewModelScope.launch {
+        linkJob?.cancel()
+        val gen = detailGeneration
+        linkJob = viewModelScope.launch {
             try {
                 val repo = api.repo(owner, name, auth)
-                if (epoch != sessionEpoch) return@launch
-                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
-                detailCache.clear()
-                when (kind) {
+                if (gen != detailGeneration || epoch != sessionEpoch) return@launch
+                val workKinds = setOf("issues", "pull", "pulls")
+                val number = if (kind in workKinds) segs.getOrNull(3)?.toIntOrNull() else null
+                val item = number?.let {
+                    try { api.workItem(repo, it, auth) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                }
+                if (gen != detailGeneration || epoch != sessionEpoch) return@launch
+                val next = when (kind) {
                     "issues", "pull", "pulls" -> {
-                        val number = segs.getOrNull(3)?.toIntOrNull()
-                        val item = number?.let {
-                            try { api.workItem(repo, it, auth) }
-                            catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { null }
-                        }
                         val pull = kind != "issues" || item?.pullRequest != null
-                        mutable.update { s -> s.copy(error = null, detail = DetailState(
+                        DetailState(
                             repo = repo,
                             tab = if (pull) DetailTab.Pulls else DetailTab.Issues,
                             itemState = "all",
                             selectedWork = item,
                             loading = item == null,
-                        )) }
-                        if (item != null) loadComments(item.number) else loadDetail()
+                        )
                     }
                     "blob", "tree" -> {
                         val ref = segs.getOrNull(3)
                         val path = segs.drop(4).joinToString("/")
-                        mutable.update { s -> s.copy(error = null, detail = DetailState(
+                        DetailState(
                             repo = repo,
                             tab = DetailTab.Code,
                             ref = ref,
@@ -937,24 +1006,20 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
                                 ContentEntry(name = path.substringAfterLast('/'), path = path, type = "file", size = 0)
                             } else null,
                             loading = true,
-                        )) }
-                        loadDetail()
+                        )
                     }
-                    "releases" -> {
-                        mutable.update { s -> s.copy(error = null, detail = DetailState(
-                            repo = repo, tab = DetailTab.Releases, loading = true,
-                        )) }
-                        loadDetail()
-                    }
-                    else -> {
-                        mutable.update { s -> s.copy(error = null, detail = DetailState(repo = repo)) }
-                        loadDetail()
-                    }
+                    "releases" -> DetailState(repo = repo, tab = DetailTab.Releases, loading = true)
+                    else -> DetailState(repo = repo)
                 }
+                // The destination is resolved: only now is it safe to drop the current detail.
+                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                detailCache.clear()
+                switchDetail(next)
+                if (item != null) loadComments(item.number) else loadDetail()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (epoch == sessionEpoch) mutable.update { it.copy(error = message(e)) }
+                if (epoch == sessionEpoch && gen == detailGeneration) mutable.update { it.copy(error = message(e)) }
             }
         }
         return true

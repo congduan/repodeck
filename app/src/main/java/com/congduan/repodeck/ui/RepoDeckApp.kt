@@ -166,19 +166,16 @@ private fun DetailHeader(d: DetailState, vm: DeckViewModel) {
             IconButton(onClick = vm::refreshDetail, enabled = !d.loading) {
                 Icon(Icons.Outlined.Refresh, contentDescription = "Refresh repository")
             }
-            IconButton(onClick = { openGitHub(context, d.repo.htmlUrl) }) {
+            IconButton(onClick = { openExternal(context, d.repo.htmlUrl) }) {
                 Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "Open repository on GitHub")
             }
         },
     )
 }
 
-private fun openGitHub(context: android.content.Context, url: String?) {
-    if (url.isNullOrEmpty()) return
-    val parsed = Uri.parse(url)
-    if (parsed.scheme == "https" && parsed.host == "github.com") {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, parsed)) }
-    }
+private fun openExternal(context: android.content.Context, url: String?) {
+    val target = url?.let { LinkPolicy.externalUrl(it) } ?: return
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
 }
 
 @Composable
@@ -472,7 +469,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
                 Text(if (s.profileBusy) "Saving…" else "Edit profile", Modifier.padding(start = 6.dp))
             } }
-            item { OutlinedButton(onClick = { openGitHub(context, "https://github.com/${account.login}") },
+            item { OutlinedButton(onClick = { openExternal(context, "https://github.com/${account.login}") },
                 modifier = Modifier.fillMaxWidth()) { Text("View GitHub profile") } }
             item { AccountsCard(s.accounts, s.authenticating, s.switching, s.authError, resumable = false,
                 caption = "Tokens stay encrypted on this device. Switching replaces the active session and clears loaded content.",
@@ -516,7 +513,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                             if (s.authenticating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             else Text("Connect")
                         }
-                        TextButton(onClick = { openGitHub(context, "https://github.com/settings/tokens") }) {
+                        TextButton(onClick = { openExternal(context, "https://github.com/settings/tokens") }) {
                             Text("Manage tokens on GitHub")
                             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(16.dp))
                         }
@@ -537,7 +534,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.5.0 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · 0.5.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -667,7 +664,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     val linkBase = "https://github.com/${d.repo.fullName}/blob/${d.displayRef}"
     val imageBase = "https://raw.githubusercontent.com/${d.repo.fullName}/${d.displayRef}"
     val openLink: (String) -> Unit = { url ->
-        if (!vm.openInternalLink(url)) openGitHub(context, url)
+        if (!vm.openInternalLink(url)) openExternal(context, url)
     }
 
     if (d.selectedWork != null || d.selectedRelease != null) {
@@ -691,7 +688,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     work?.let { "#${it.number} · ${it.state} · ${it.user?.login.orEmpty()}" }
                         ?: release?.tagName.orEmpty())
             }
-            item { OutlinedButton(onClick = { openGitHub(context, work?.htmlUrl ?: release?.htmlUrl) },
+            item { OutlinedButton(onClick = { openExternal(context, work?.htmlUrl ?: release?.htmlUrl) },
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
@@ -862,7 +859,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         item {
-                            OutlinedButton(onClick = { openGitHub(context, d.file.htmlUrl) },
+                            OutlinedButton(onClick = { openExternal(context, d.file.htmlUrl) },
                                 modifier = Modifier.fillMaxWidth()) { Text("Open file on GitHub") }
                         }
                     } else {
@@ -870,7 +867,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         items(d.entries, key = { it.path }) { entry -> ContentRow(entry) {
                             if (entry.type == "dir" || entry.type == "file" && entry.size <= GitHubApi.MAX_TEXT_BYTES)
                                 vm.openEntry(entry)
-                            else openGitHub(context, entry.htmlUrl)
+                            else openExternal(context, entry.htmlUrl)
                         } }
                         if (!d.loading && d.error == null && d.entries.isEmpty()) item {
                             EmptyPanel("Empty folder", "No files in this directory.", Icons.Outlined.FolderOpen)
