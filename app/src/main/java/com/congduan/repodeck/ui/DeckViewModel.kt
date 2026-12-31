@@ -464,22 +464,31 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val epoch = sessionEpoch
         val repoId = d.repo.id
         val expectedRef = d.ref
+        val expectedKind = d.refKind
         mutable.update { it.copy(detail = it.detail?.copy(writeBusy = true, writeError = null, writeNotice = null)) }
         writeJob = viewModelScope.launch {
             try {
                 block(d.repo, auth)
                 if (epoch == sessionEpoch) mutable.update { s ->
                     val cur = s.detail
-                    if (cur?.repo?.id == repoId && cur.ref == expectedRef)
-                        s.copy(detail = cur.copy(writeBusy = false, writeNotice = notice)) else s
+                    if (cur?.repo?.id != repoId) return@update s
+                    val sameRef = cur.ref == expectedRef && cur.refKind == expectedKind
+                    s.copy(detail = cur.copy(
+                        writeBusy = false,
+                        writeNotice = if (sameRef) notice else cur.writeNotice,
+                    ))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (epoch == sessionEpoch) mutable.update { s ->
                     val cur = s.detail
-                    if (cur?.repo?.id == repoId && cur.ref == expectedRef)
-                        s.copy(detail = cur.copy(writeBusy = false, writeError = message(e))) else s
+                    if (cur?.repo?.id != repoId) return@update s
+                    val sameRef = cur.ref == expectedRef && cur.refKind == expectedKind
+                    s.copy(detail = cur.copy(
+                        writeBusy = false,
+                        writeError = if (sameRef) message(e) else cur.writeError,
+                    ))
                 }
             }
         }
@@ -590,13 +599,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val path = d.readmePath ?: "README.md"
         val branch = if (d.refKind == RefKind.Branch) d.ref else null
         val savedRef = d.ref
+        val savedKind = d.refKind
         launchWrite("README updated") { repo, auth ->
             api.updateFile(repo, path, sha, content, message, auth, branch = branch)
             val fresh = api.readmeEntry(repo, auth, d.ref)
             val text = fresh?.let { GitHubApi.decodeText(it) }
             mutable.update { s ->
                 val cur = s.detail
-                if (cur?.repo?.id == repo.id && cur.ref == savedRef) s.copy(detail = cur.copy(
+                if (cur?.repo?.id == repo.id && cur.ref == savedRef && cur.refKind == savedKind) s.copy(detail = cur.copy(
                     readme = text, readmeSha = fresh?.sha, readmePath = fresh?.path, readmeError = null,
                 )) else s
             }
@@ -610,13 +620,14 @@ class DeckViewModel(application: Application) : AndroidViewModel(application) {
         val sha = entry.sha ?: return
         val branch = if (d.refKind == RefKind.Branch) d.ref else null
         val savedRef = d.ref
+        val savedKind = d.refKind
         launchWrite("File updated") { repo, auth ->
             api.updateFile(repo, entry.path, sha, content, message, auth, branch = branch)
             val fresh = api.fileEntry(repo, entry, auth, d.ref)
             val text = GitHubApi.decodeText(fresh)
             mutable.update { s ->
                 val cur = s.detail
-                if (cur?.repo?.id == repo.id && cur.ref == savedRef && cur.file?.path == entry.path) s.copy(detail = cur.copy(
+                if (cur?.repo?.id == repo.id && cur.ref == savedRef && cur.refKind == savedKind && cur.file?.path == entry.path) s.copy(detail = cur.copy(
                     file = fresh, fileText = text,
                 )) else s
             }
