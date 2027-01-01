@@ -57,6 +57,7 @@ No mock repository metrics, false successful writes, leaked token/private cache,
 - [ ] **REQ-09** Pull Request Review 审批与显式确认合并（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-10** 新建 Issue 与标签/指派/里程碑展示及仓库内搜索筛选（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-11** Issue/PR 完整讨论体验（Reactions、引用回复、PR 行内评审评论与时间线）（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成 v0.12.0（第一部分）：PR 详情顶部显示 `head → base` 分支流向、状态（Merged / Open / Closed / Draft）与 `+additions −deletions · N files`；新增 Reviews 摘要卡片（评审人、状态徽章 Approved / Changes requested / Commented / Dismissed / Pending、时间与可选 Markdown 正文）、行内代码评审评论（`path`、最多显示最后 6 行的等宽 `diff_hunk` 片段、作者/时间/正文与 Load more 分页去重）、时间线关键事件（merged / closed / reopened / renamed / labeled / unlabeled / assigned，只取第一页 100 条，其余事件跳过）以及登录态评论 Quote 引用回复（按行加 `> ` 前缀追加到评论输入框，不自动提交）。四路讨论请求并发加载且单路失败不阻断其余数据，新缓存键与写操作失效已接入。剩余部分（尚未完成，故本项保持未勾选）：Reactions（表情回应）、PR 行内评审评论的回复与发起/提交评审。
 - [ ] **REQ-12** Release 附件（APK 等）展示与系统下载器安全下载（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-13** 全局搜索扩展（Issue/PR/用户）、原生用户主页与个人列表筛选（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
 - [ ] **REQ-14** 代码浏览进阶（Commit 历史、仓库内快速找文件、图片预览与新建文件）（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）

@@ -16,6 +16,10 @@ object CacheKeys {
     const val CONTENTS_PREFIX = "contents|"
     const val BRANCHES_PREFIX = "branches|"
     const val TAGS_PREFIX = "tags|"
+    const val PULL_PREFIX = "pull|"
+    const val PULL_REVIEWS_PREFIX = "pullreviews|"
+    const val PULL_REVIEW_COMMENTS_PREFIX = "pullcomments|"
+    const val TIMELINE_PREFIX = "timeline|"
 
     // Escape the delimiter and its own escape character so components cannot forge boundaries.
     private fun part(value: String) = value.replace("%", "%25").replace("|", "%7C")
@@ -47,4 +51,19 @@ object CacheKeys {
     fun branchesPrefix(owner: String, name: String) = "branches|${part(owner)}/${part(name)}|"
     fun tags(owner: String, name: String, page: Int) = "tags|${part(owner)}/${part(name)}|$page"
     fun tagsPrefix(owner: String, name: String) = "tags|${part(owner)}/${part(name)}|"
+    fun pull(owner: String, name: String, number: Int) = "pull|${part(owner)}/${part(name)}|$number"
+    fun pullReviews(owner: String, name: String, number: Int, page: Int) =
+        "pullreviews|${part(owner)}/${part(name)}|$number|$page"
+    fun pullReviewsPrefix(owner: String, name: String, number: Int) =
+        "pullreviews|${part(owner)}/${part(name)}|$number|"
+    fun pullReviewComments(owner: String, name: String, number: Int, page: Int) =
+        "pullcomments|${part(owner)}/${part(name)}|$number|$page"
+    fun pullReviewCommentsPrefix(owner: String, name: String, number: Int) =
+        "pullcomments|${part(owner)}/${part(name)}|$number|"
+    fun timeline(owner: String, name: String, number: Int) =
+        "timeline|${part(owner)}/${part(name)}|$number|1"
+    fun timelinePrefix(owner: String, name: String, number: Int) =
+        "timeline|${part(owner)}/${part(name)}|$number|"
+    fun timelineRepoPrefix(owner: String, name: String) =
+        "timeline|${part(owner)}/${part(name)}|"
 }

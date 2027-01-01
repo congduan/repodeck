@@ -14,10 +14,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +54,18 @@ data class DetailState(
     val commentsLoading: Boolean = false,
     val commentsNext: Boolean = false,
     val commentsPage: Int = 1,
+    val pullInfo: PullRequestInfo? = null,
+    val pullReviews: List<PullReview> = emptyList(),
+    val reviewsPage: Int = 1,
+    val reviewsNext: Boolean = false,
+    val reviewsLoading: Boolean = false,
+    val reviewComments: List<PullReviewComment> = emptyList(),
+    val reviewCommentsPage: Int = 1,
+    val reviewCommentsNext: Boolean = false,
+    val reviewCommentsLoading: Boolean = false,
+    val timeline: List<TimelineEvent> = emptyList(),
+    val pullContextLoading: Boolean = false,
+    val pullContextError: String? = null,
     val writeBusy: Boolean = false,
     val writeError: String? = null,
     val writeNotice: String? = null,
@@ -142,6 +156,9 @@ class DeckViewModel(
     private var authJob: Job? = null
     private var writeJob: Job? = null
     private var commentJob: Job? = null
+    private var pullContextJob: Job? = null
+    private var reviewsPageJob: Job? = null
+    private var reviewCommentsPageJob: Job? = null
     private var profileJob: Job? = null
     private var accountJob: Job? = null
     private val vaultLock = Mutex()
@@ -278,7 +295,7 @@ class DeckViewModel(
             token = candidate
             api.setCacheScope("acct-${user.id}")
             detailCache.clear(); listCache.clear()
-            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
+            listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel(); inboxJob?.cancel()
             profileJob?.cancel(); accountJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, switching = false,
                 accounts = vault.summaries(), detail = null, detailStack = emptyList(), profileBusy = false, profileError = null, profileNotice = null,
@@ -297,7 +314,7 @@ class DeckViewModel(
         val target = vault.accounts.firstOrNull { it.id == id } ?: return
         if (vault.activeId == id && state.value.account != null) return
         authJob?.cancel(); profileJob?.cancel(); accountJob?.cancel()
-        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
+        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel(); inboxJob?.cancel()
         sessionEpoch++
         detailGeneration++
         linkJob?.cancel()
@@ -319,7 +336,7 @@ class DeckViewModel(
                 sessionEpoch++
                 detailGeneration++
                 linkJob?.cancel()
-                listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
+                listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel(); inboxJob?.cancel()
                 profileJob?.cancel(); accountJob?.cancel()
                 detailCache.clear(); listCache.clear()
                 token = target.token
@@ -381,7 +398,7 @@ class DeckViewModel(
 
     fun signOut() {
         if (state.value.authenticating || state.value.switching) return
-        authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel()
         inboxJob?.cancel(); linkJob?.cancel()
         profileJob?.cancel(); accountJob?.cancel()
         sessionEpoch++
@@ -413,7 +430,7 @@ class DeckViewModel(
         if (current.destination == destination && current.detail == null && current.loading) return
         detailGeneration++
         linkJob?.cancel()
-        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
+        listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel(); cancelPullJobs()
         if (current.destination != Destination.Account) {
             // A list that is still loading (or was cleared for a refresh) must not be cached as empty.
             if (current.loading) listCache.remove(current.destination)
@@ -525,7 +542,7 @@ class DeckViewModel(
     fun openRepo(repo: Repo) {
         detailGeneration++
         linkJob?.cancel()
-        detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel()
+        detailJob?.cancel(); starJob?.cancel(); refsJob?.cancel(); cancelPullJobs()
         detailCache.clear()
         mutable.update { it.copy(detail = DetailState(repo), detailStack = emptyList()) }
         loadDetail()
@@ -534,7 +551,7 @@ class DeckViewModel(
     fun closeRepo() {
         detailGeneration++
         linkJob?.cancel()
-        detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+        detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel()
         detailCache.clear()
         mutable.update { it.copy(detail = null, detailStack = emptyList()) }
     }
@@ -543,11 +560,16 @@ class DeckViewModel(
         val cur = state.value.detail ?: return
         if (cur.starBusy || cur.tab == tab) return
         refsJob?.cancel()
+        cancelPullJobs()
         savedSnapshot(cur)
         val cached = detailCache[detailKey(cur, tab = tab)]
         mutable.update { s -> s.copy(detail = s.detail?.copy(
             tab = tab,
             selectedWork = null, selectedRelease = null, comments = emptyList(),
+            pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
+            reviewsLoading = false, reviewComments = emptyList(),
+            reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
+            timeline = emptyList(), pullContextLoading = false, pullContextError = null,
             writeBusy = false, writeError = null, writeNotice = null, error = null,
             refsOpen = false, refsLoading = false, loading = false,
             path = cached?.path ?: "", entries = cached?.entries ?: emptyList(),
@@ -668,8 +690,13 @@ class DeckViewModel(
         when {
             !linkRoot && d.selectedWork != null -> {
                 commentJob?.cancel()
+                cancelPullJobs()
                 mutable.update { it.copy(detail = d.copy(selectedWork = null, comments = emptyList(),
-                    commentsLoading = false, commentsPage = 1, commentsNext = false)) }
+                    commentsLoading = false, commentsPage = 1, commentsNext = false,
+                    pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
+                    reviewsLoading = false, reviewComments = emptyList(),
+                    reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
+                    timeline = emptyList(), pullContextLoading = false, pullContextError = null)) }
             }
             !linkRoot && d.selectedRelease != null -> mutable.update { it.copy(detail = d.copy(selectedRelease = null)) }
             !linkRoot && d.file != null -> {
@@ -690,16 +717,23 @@ class DeckViewModel(
             else -> {
                 val stack = state.value.detailStack
                 if (stack.isNotEmpty()) {
-                    detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                    detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel()
                     // A snapshot taken while its content was still loading cannot resume on its own.
                     val previous = stack.last()
                     val resumeDetail = previous.loading || previous.writeBusy || previous.starBusy
                     val resumeWork = previous.writeBusy && previous.selectedWork != null
                     val resumeComments = (previous.commentsLoading || previous.writeBusy) &&
                         previous.selectedWork != null
+                    val resumePullContext = (previous.pullContextLoading || resumeComments ||
+                        previous.pullContextError != null) &&
+                        (previous.selectedWork?.let {
+                            it.pullRequest != null || previous.tab == DetailTab.Pulls
+                        } == true)
                     val resumeRefs = previous.refsLoading
                     val visible = previous.copy(loading = false, starBusy = false, writeBusy = false,
                         writeError = null, writeNotice = null, commentsLoading = false, refsLoading = false,
+                        reviewCommentsLoading = false, reviewsLoading = false,
+                        pullContextLoading = false,
                         error = null)
                     mutable.update { it.copy(detail = visible, error = null,
                         detailStack = stack.dropLast(1)) }
@@ -707,6 +741,7 @@ class DeckViewModel(
                     if (resumeDetail) loadDetail()
                     if (resumeWork) previous.selectedWork?.let { refreshSelectedWork(it.number) }
                     if (resumeComments) previous.selectedWork?.let { loadComments(it.number, append = false) }
+                    if (resumePullContext) previous.selectedWork?.let { loadPullContext(it, pull = true) }
                     if (resumeRefs) loadRefs()
                 } else closeRepo()
             }
@@ -715,10 +750,17 @@ class DeckViewModel(
     }
 
     fun showWork(item: WorkItem) {
+        cancelPullJobs()
+        val isPull = item.pullRequest != null || state.value.detail?.tab == DetailTab.Pulls
         mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item,
             comments = emptyList(), commentsPage = 1, commentsNext = false, commentsLoading = false,
+            pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
+            reviewsLoading = false, reviewComments = emptyList(),
+            reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
+            timeline = emptyList(), pullContextLoading = false, pullContextError = null,
             writeError = null, writeNotice = null, linkEntry = false)) }
         loadComments(item.number, append = false)
+        if (isPull) loadPullContext(item, pull = true)
     }
 
     fun showRelease(release: Release) {
@@ -880,6 +922,7 @@ class DeckViewModel(
         launchWrite("Updated #$number") { repo, auth ->
             val updated = api.updateWork(repo, pull, number, auth, title = title, body = body)
             applyWorkUpdate(repo.id, updated)
+            if (pull) reloadPullContextAfterWrite(repo.id, number)
         }
     }
 
@@ -888,6 +931,7 @@ class DeckViewModel(
         launchWrite(notice) { repo, auth ->
             val updated = api.updateWork(repo, pull, number, auth, state = state)
             applyWorkUpdate(repo.id, updated)
+            if (pull) reloadPullContextAfterWrite(repo.id, number)
         }
     }
 
@@ -937,6 +981,215 @@ class DeckViewModel(
                 if (epoch == sessionEpoch) mutable.update { s ->
                     val cur = s.detail
                     if (cur?.selectedWork?.number == number) s.copy(detail = cur.copy(commentsLoading = false, writeError = message(e))) else s
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> captureContext(block: suspend () -> T): Pair<T?, String?> =
+        try {
+            block() to null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null to message(e)
+        }
+
+    /** Loads PR metadata, reviews, inline review comments and the first timeline page independently. */
+    private fun loadPullContext(work: WorkItem, pull: Boolean = work.pullRequest != null) {
+        if (!pull) return
+        val d = state.value.detail ?: return
+        val auth = token
+        val epoch = sessionEpoch
+        val repoId = d.repo.id
+        val repo = d.repo
+        val number = work.number
+        cancelPullJobs()
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                s.copy(detail = cur.copy(
+                    pullContextLoading = true, pullContextError = null,
+                    pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
+                    reviewsLoading = false, reviewComments = emptyList(),
+                    reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
+                    timeline = emptyList(),
+                )) else s
+        }
+        pullContextJob = viewModelScope.launch {
+            try {
+                val (info, reviews, comments, events) = supervisorScope {
+                    val infoDeferred = async { captureContext { api.pull(repo, number, auth) } }
+                    val reviewsDeferred = async { captureContext { api.pullReviews(repo, number, auth, 1) } }
+                    val commentsDeferred = async { captureContext { api.pullReviewComments(repo, number, auth, 1) } }
+                    val timelineDeferred = async { captureContext { api.timeline(repo, number, auth) } }
+                    Quad(
+                        infoDeferred.await(), reviewsDeferred.await(),
+                        commentsDeferred.await(), timelineDeferred.await(),
+                    )
+                }
+                val firstError = listOf(info.second, reviews.second, comments.second, events.second)
+                    .firstOrNull { it != null }
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) s.copy(detail = cur.copy(
+                        pullInfo = info.first,
+                        pullReviews = reviews.first?.items ?: emptyList(),
+                        reviewsPage = 1,
+                        reviewsNext = reviews.first?.hasNext ?: false,
+                        reviewsLoading = false,
+                        reviewComments = comments.first?.items ?: emptyList(),
+                        reviewCommentsPage = 1,
+                        reviewCommentsNext = comments.first?.hasNext ?: false,
+                        reviewCommentsLoading = false,
+                        timeline = events.first ?: emptyList(),
+                        pullContextLoading = false,
+                        pullContextError = firstError,
+                    )) else s
+                }
+            } catch (e: CancellationException) {
+                if (epoch == sessionEpoch && coroutineContext[Job] === pullContextJob) {
+                    mutable.update { s ->
+                        val cur = s.detail
+                        if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                            s.copy(detail = cur.copy(pullContextLoading = false))
+                        else s
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                        s.copy(detail = cur.copy(pullContextLoading = false, pullContextError = message(e)))
+                    else s
+                }
+            }
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun cancelPullJobs() {
+        pullContextJob?.cancel()
+        reviewsPageJob?.cancel()
+        reviewCommentsPageJob?.cancel()
+    }
+
+    /** Reloads PR context after a write changed the selected pull request (state, title or body). */
+    private fun reloadPullContextAfterWrite(repoId: Long, number: Int) {
+        val d = state.value.detail ?: return
+        val selected = d.selectedWork ?: return
+        if (d.repo.id != repoId || selected.number != number) return
+        if (selected.pullRequest == null && d.tab != DetailTab.Pulls) return
+        loadPullContext(selected, pull = true)
+    }
+
+    fun loadReviews(append: Boolean = false) {
+        val d = state.value.detail ?: return
+        val work = d.selectedWork ?: return
+        if (work.pullRequest == null && d.tab != DetailTab.Pulls) return
+        if (d.pullContextLoading || d.reviewsLoading) return
+        if (append && !d.reviewsNext) return
+        val auth = token
+        val epoch = sessionEpoch
+        val repoId = d.repo.id
+        val number = work.number
+        val page = if (append) d.reviewsPage + 1 else 1
+        reviewsPageJob?.cancel()
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                s.copy(detail = cur.copy(reviewsLoading = true))
+            else s
+        }
+        reviewsPageJob = viewModelScope.launch {
+            try {
+                val r = api.pullReviews(d.repo, number, auth, page)
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) s.copy(detail = cur.copy(
+                        pullReviews = ((if (append) cur.pullReviews else emptyList()) + r.items)
+                            .distinctBy(PullReview::id),
+                        reviewsLoading = false,
+                        reviewsPage = page,
+                        reviewsNext = r.hasNext,
+                    )) else s
+                }
+            } catch (e: CancellationException) {
+                if (epoch == sessionEpoch && coroutineContext[Job] === reviewsPageJob) {
+                    mutable.update { s ->
+                        val cur = s.detail
+                        if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                            s.copy(detail = cur.copy(reviewsLoading = false))
+                        else s
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                        s.copy(detail = cur.copy(
+                            reviewsLoading = false,
+                            pullContextError = cur.pullContextError ?: message(e),
+                        ))
+                    else s
+                }
+            }
+        }
+    }
+
+    fun loadReviewComments(append: Boolean = false) {
+        val d = state.value.detail ?: return
+        val work = d.selectedWork ?: return
+        if (work.pullRequest == null && d.tab != DetailTab.Pulls) return
+        if (d.pullContextLoading || d.reviewCommentsLoading) return
+        if (append && !d.reviewCommentsNext) return
+        val auth = token
+        val epoch = sessionEpoch
+        val repoId = d.repo.id
+        val number = work.number
+        val page = if (append) d.reviewCommentsPage + 1 else 1
+        reviewCommentsPageJob?.cancel()
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                s.copy(detail = cur.copy(reviewCommentsLoading = true))
+            else s
+        }
+        reviewCommentsPageJob = viewModelScope.launch {
+            try {
+                val r = api.pullReviewComments(d.repo, number, auth, page)
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) s.copy(detail = cur.copy(
+                        reviewComments = ((if (append) cur.reviewComments else emptyList()) + r.items)
+                            .distinctBy(PullReviewComment::id),
+                        reviewCommentsLoading = false,
+                        reviewCommentsPage = page,
+                        reviewCommentsNext = r.hasNext,
+                    )) else s
+                }
+            } catch (e: CancellationException) {
+                if (epoch == sessionEpoch && coroutineContext[Job] === reviewCommentsPageJob) {
+                    mutable.update { s ->
+                        val cur = s.detail
+                        if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                            s.copy(detail = cur.copy(reviewCommentsLoading = false))
+                        else s
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                        s.copy(detail = cur.copy(
+                            reviewCommentsLoading = false,
+                            pullContextError = cur.pullContextError ?: message(e),
+                        ))
+                    else s
                 }
             }
         }
@@ -1223,10 +1476,14 @@ class DeckViewModel(
                     )
                     is NotificationRoute.Unsupported -> return@launch
                 }
-                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel()
                 detailCache.clear()
                 switchDetail(next)
-                if (work != null) loadComments(work.number)
+                if (work != null) {
+                    loadComments(work.number)
+                    if (route is NotificationRoute.Work && (route.pull || work.pullRequest != null))
+                        loadPullContext(work, pull = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1270,12 +1527,12 @@ class DeckViewModel(
                     catch (_: Exception) { null }
                 }
                 if (gen != detailGeneration || epoch != sessionEpoch) return@launch
+                val isPull = kind == "pull" || kind == "pulls" || (item != null && item.pullRequest != null)
                 val next = when (kind) {
                     "issues", "pull", "pulls" -> {
-                        val pull = kind != "issues" || item?.pullRequest != null
                         DetailState(
                             repo = repo,
-                            tab = if (pull) DetailTab.Pulls else DetailTab.Issues,
+                            tab = if (isPull) DetailTab.Pulls else DetailTab.Issues,
                             itemState = "all",
                             selectedWork = item,
                             loading = item == null,
@@ -1300,10 +1557,13 @@ class DeckViewModel(
                     else -> DetailState(repo = repo)
                 }
                 // The destination is resolved: only now is it safe to drop the current detail.
-                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
+                detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); cancelPullJobs(); refsJob?.cancel()
                 detailCache.clear()
                 switchDetail(next)
-                if (item != null) loadComments(item.number) else loadDetail()
+                if (item != null) {
+                    loadComments(item.number)
+                    if (isPull) loadPullContext(item, pull = true)
+                } else loadDetail()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

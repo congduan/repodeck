@@ -23,6 +23,10 @@ class CacheKeysTest {
             CacheKeys.contents("demo", "app", "main", "a.txt"),
             CacheKeys.branches("demo", "app", 1),
             CacheKeys.tags("demo", "app", 1),
+            CacheKeys.pull("demo", "app", 7),
+            CacheKeys.pullReviews("demo", "app", 7, 1),
+            CacheKeys.pullReviewComments("demo", "app", 7, 1),
+            CacheKeys.timeline("demo", "app", 7),
         )
         assertEquals(keys.size, keys.toSet().size)
         assertEquals("search|q|stars|1", CacheKeys.search("q", "stars", 1))
@@ -40,6 +44,10 @@ class CacheKeysTest {
         assertEquals("contents|demo/app|main|a.txt", CacheKeys.contents("demo", "app", "main", "a.txt"))
         assertEquals("branches|demo/app|1", CacheKeys.branches("demo", "app", 1))
         assertEquals("tags|demo/app|1", CacheKeys.tags("demo", "app", 1))
+        assertEquals("pull|demo/app|7", CacheKeys.pull("demo", "app", 7))
+        assertEquals("pullreviews|demo/app|7|1", CacheKeys.pullReviews("demo", "app", 7, 1))
+        assertEquals("pullcomments|demo/app|7|1", CacheKeys.pullReviewComments("demo", "app", 7, 1))
+        assertEquals("timeline|demo/app|7|1", CacheKeys.timeline("demo", "app", 7))
     }
 
     @Test fun prefixesMatchOnlyTheirResourceAndRepository() {
@@ -85,6 +93,54 @@ class CacheKeysTest {
         val tags = CacheKeys.tags("demo", "app", 1)
         assertTrue(tags.startsWith(CacheKeys.tagsPrefix("demo", "app")))
         assertFalse(CacheKeys.tags("demo", "app2", 1).startsWith(CacheKeys.tagsPrefix("demo", "app")))
+
+        val pull = CacheKeys.pull("demo", "app", 7)
+        assertTrue(pull.startsWith(CacheKeys.PULL_PREFIX))
+        assertNotEquals(pull, CacheKeys.pull("demo", "app2", 7))
+
+        val reviews = CacheKeys.pullReviews("demo", "app", 7, 1)
+        assertTrue(reviews.startsWith(CacheKeys.PULL_REVIEWS_PREFIX))
+        assertTrue(reviews.startsWith(CacheKeys.pullReviewsPrefix("demo", "app", 7)))
+        assertFalse(CacheKeys.pullReviews("demo", "app", 70, 1).startsWith(CacheKeys.pullReviewsPrefix("demo", "app", 7)))
+        assertFalse(CacheKeys.pullReviews("demo", "app2", 7, 1).startsWith(CacheKeys.pullReviewsPrefix("demo", "app", 7)))
+        assertFalse(pull.startsWith(CacheKeys.PULL_REVIEWS_PREFIX))
+
+        val pullComments = CacheKeys.pullReviewComments("demo", "app", 7, 1)
+        assertTrue(pullComments.startsWith(CacheKeys.PULL_REVIEW_COMMENTS_PREFIX))
+        assertTrue(pullComments.startsWith(CacheKeys.pullReviewCommentsPrefix("demo", "app", 7)))
+        assertFalse(CacheKeys.pullReviewComments("demo", "app", 70, 1)
+            .startsWith(CacheKeys.pullReviewCommentsPrefix("demo", "app", 7)))
+        assertFalse(CacheKeys.pullReviewComments("demo", "app2", 7, 1)
+            .startsWith(CacheKeys.pullReviewCommentsPrefix("demo", "app", 7)))
+        assertFalse(pull.startsWith(CacheKeys.PULL_REVIEW_COMMENTS_PREFIX))
+
+        val timeline = CacheKeys.timeline("demo", "app", 7)
+        assertTrue(timeline.startsWith(CacheKeys.TIMELINE_PREFIX))
+        assertTrue(timeline.startsWith(CacheKeys.timelinePrefix("demo", "app", 7)))
+        assertTrue(timeline.startsWith(CacheKeys.timelineRepoPrefix("demo", "app")))
+        assertFalse(CacheKeys.timeline("demo", "app", 70).startsWith(CacheKeys.timelinePrefix("demo", "app", 7)))
+        assertFalse(CacheKeys.timeline("demo", "app2", 7).startsWith(CacheKeys.timelineRepoPrefix("demo", "app")))
+    }
+
+    @Test
+    fun pullDiscussionPrefixesAreMutuallyIsolated() {
+        val prefixes = listOf(
+            CacheKeys.PULL_PREFIX,
+            CacheKeys.PULL_REVIEWS_PREFIX,
+            CacheKeys.PULL_REVIEW_COMMENTS_PREFIX,
+            CacheKeys.TIMELINE_PREFIX,
+            CacheKeys.COMMENTS_PREFIX,
+            CacheKeys.WORK_PREFIX,
+        )
+        prefixes.forEach { a ->
+            prefixes.filter { it != a }.forEach { b ->
+                assertFalse("$a must not start with $b", a.startsWith(b))
+                assertFalse("$b must not start with $a", b.startsWith(a))
+            }
+        }
+        assertFalse(CacheKeys.pull("demo", "app", 7).startsWith(CacheKeys.PULL_REVIEWS_PREFIX))
+        assertFalse(CacheKeys.pull("demo", "app", 7).startsWith(CacheKeys.PULL_REVIEW_COMMENTS_PREFIX))
+        assertFalse(CacheKeys.pull("demo", "app", 7).startsWith(CacheKeys.TIMELINE_PREFIX))
     }
 
     @Test fun repoKeysRequireExactRemovalBecausePrefixWouldOverlap() {
@@ -113,5 +169,17 @@ class CacheKeysTest {
             CacheKeys.contents("o", "n", "main", "dir/a|b"),
         )
         assertTrue(CacheKeys.contents("o", "n", "a|b", "c").startsWith(CacheKeys.contentsPrefix("o", "n")))
+        assertNotEquals(
+            CacheKeys.timeline("o", "n", 7),
+            CacheKeys.timeline("o", "n", 70),
+        )
+        assertNotEquals(
+            CacheKeys.pullReviews("o", "n", 7, 1),
+            CacheKeys.pullReviewComments("o", "n", 7, 1),
+        )
+        assertNotEquals(
+            CacheKeys.pull("o", "n", 7),
+            CacheKeys.pullReviews("o", "n", 7, 1),
+        )
     }
 }

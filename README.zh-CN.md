@@ -12,7 +12,7 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [需求清单](docs/REQUIREMENTS.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.11.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.12.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 
@@ -22,6 +22,7 @@
 - 原生代码语法高亮：Markdown 围栏代码块与仓库源文件（Kotlin、Java、Python、JavaScript/TypeScript、JSON、YAML、HTML/XML、CSS、SQL、Go、Rust、C 系、Shell 等），深浅色各一套配色；未知语言保持纯文本。源文件按行懒加载渲染、高亮在后台线程计算，源文件与围栏代码块都有复制按钮。
 - 编辑能力：修改 Issue/PR 标题、正文与开关状态；读取、发表、编辑、删除自己的评论；编辑 README 或任意小体积 UTF-8 文件并直接提交到所选分支（contents API）；标签模式下只读。
 - 阅读 Issue、PR、Release 描述；未支持的操作跳转到对应 GitHub 页面。
+- PR 详情补充只读讨论上下文：分支流向 `head → base`、状态（Merged / Open / Closed / Draft）、`+additions −deletions · N files`；Reviews 摘要卡片（评审人、状态徽章、时间与可选 Markdown 正文）；行内评审评论（`path`、最后 6 行等宽 `diff_hunk` 预览、作者/时间/正文与 Load more 分页去重）；时间线关键事件（只取第一页最多 100 条）。登录后评论卡片提供 Quote 引用回复，把正文按行加 `> ` 前缀追加到评论输入框。暂不支持 Reactions（表情回应），也不支持发起或提交评审。
 - 使用多个 GitHub 账号的个人访问令牌登录，令牌集中存放在由 Android Keystore AES/GCM 加密的保险库中；可在账号页切换账号；收藏/取消收藏均以服务端结果为准。
 - Material 3 深浅主题、edge-to-edge 布局、手机底栏与宽屏侧栏、文本选择、加载/出错/空状态。不编造任何指标。统一的 Material 3 形状与字号 token（正文、代码与评论 ≥14sp，次要标签 11/12sp）、触控热区 ≥48dp、首页列表与仓库详情 Tab 列表支持下拉刷新、删除评论前弹出二次确认。
 - 按账号隔离的 Room 离线缓存：首页列表、仓库信息、README、目录列表、Issue/PR、评论、Release、分支与标签在重启后仍保留；刷新时携带 `If-None-Match` / `If-Modified-Since`，服务端返回 `304` 时直接复用本地正文且不消耗 GitHub API 配额；断网时回退缓存并在首页显示「Showing cached content · offline」提示。限流提示会带 `X-RateLimit-Reset` 恢复时间或 `Retry-After` 秒数。单条上限 256 KiB、每个账号 scope 总量上限 32 MiB（按最近访问时间淘汰最旧条目）；请求始终网络优先，缓存只是断网回退，尚未做「先渲染缓存再后台刷新」，且只有首页列表显示离线提示。

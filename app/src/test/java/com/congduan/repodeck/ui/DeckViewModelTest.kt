@@ -129,6 +129,19 @@ class DeckViewModelTest {
             json("""{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}""")
         }
         handlers["/repos/demo/sample/issues/7/comments"] = { json("[]") }
+        handlers["/repos/demo/sample/issues/8/comments"] = { json("[]") }
+        handlers["/repos/demo/sample/pulls/7"] = {
+            json("""{"number":7,"state":"open","merged":false,"draft":false,"head":{"ref":"feature/x"},"base":{"ref":"main"},"additions":5,"deletions":2,"changed_files":3}""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = {
+            json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/issues/7/timeline"] = {
+            json("""[{"event":"merged","actor":{"login":"alice"},"created_at":"2027-01-01T12:00:00Z"}]""")
+        }
         handlers["/repos/demo/sample/issues"] = { json("[]") }
         handlers["/repos/demo/sample/pulls"] = { json("[]") }
         handlers["/repos/demo/sample/releases"] = { json("[]") }
@@ -648,5 +661,319 @@ class DeckViewModelTest {
         mainDispatcher.scheduler.advanceUntilIdle()
         assertEquals("cached-repo", vm.state.value.repos.singleOrNull()?.name)
         assertTrue(vm.state.value.offlineNotice)
+    }
+
+    @Test
+    fun openingPullLoadsContextConcurrentlyIntoState() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val others = CountDownLatch(3)
+        handlers["/repos/demo/sample/pulls/7/reviews"] = {
+            others.countDown()
+            json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            others.countDown()
+            json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/issues/7/timeline"] = {
+            others.countDown()
+            json("""[{"event":"merged","actor":{"login":"alice"},"created_at":"2027-01-01T12:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7"] = {
+            if (!others.await(5, TimeUnit.SECONDS)) json("""{"message":"sequential"}""", 500)
+            else json("""{"number":7,"state":"open","merged":false,"draft":false,"head":{"ref":"feature/x"},"base":{"ref":"main"},"additions":5,"deletions":2,"changed_files":3}""")
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.pullInfo != null && d.pullReviews.isNotEmpty() &&
+                d.reviewComments.isNotEmpty() && d.timeline.isNotEmpty()
+        }
+        val d = vm.state.value.detail!!
+        assertEquals("feature/x", d.pullInfo?.head?.ref)
+        assertEquals("main", d.pullInfo?.base?.ref)
+        assertEquals(5, d.pullInfo?.additions)
+        assertEquals(2, d.pullInfo?.deletions)
+        assertEquals(3, d.pullInfo?.changedFiles)
+        assertEquals("carol", d.pullReviews.single().user?.login)
+        assertEquals("APPROVED", d.pullReviews.single().state)
+        assertEquals("a.txt", d.reviewComments.single().path)
+        assertEquals("merged", d.timeline.single().event)
+        assertNull(d.pullContextError)
+        assertTrue(requests.any { it.path == "/repos/demo/sample/pulls/7/reviews" && it.auth == "Bearer tok-alice" })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/pulls/7/comments" })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/7/timeline" })
+    }
+
+    @Test
+    fun pullContextPartialFailureKeepsOtherSectionsAndComments() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { json("""{"message":"denied"}""", 403) }
+        handlers["/repos/demo/sample/issues/7/timeline"] = {
+            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("partial pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.pullInfo != null && d.pullContextError != null && !d.commentsLoading
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(5, d.pullInfo?.additions)
+        assertTrue(d.pullReviews.isEmpty())
+        assertTrue(d.timeline.isEmpty())
+        assertEquals("dave", d.reviewComments.single().user?.login)
+        assertEquals("Access denied. Check token permissions or wait for GitHub rate limits.", d.pullContextError)
+    }
+
+    @Test
+    fun ordinaryIssueDoesNotRequestPullEndpoints() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("issue comments requested") {
+            requests.any { it.path == "/repos/demo/sample/issues/8/comments" } &&
+                vm.state.value.detail?.commentsLoading == false
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.pullInfo)
+        assertTrue(d.pullReviews.isEmpty())
+        assertTrue(d.reviewComments.isEmpty())
+        assertTrue(d.timeline.isEmpty())
+        assertFalse(d.pullContextLoading)
+        assertNull(d.pullContextError)
+        assertTrue(requests.none { it.path.startsWith("/repos/demo/sample/pulls/") })
+    }
+
+    @Test
+    fun backAndAccountSwitchClearPullContextData() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(twoAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.pullInfo != null && d.reviewComments.isNotEmpty() && d.timeline.isNotEmpty() && !d.pullContextLoading
+        }
+        assertTrue(vm.back())
+        val cleared = vm.state.value.detail!!
+        assertNull(cleared.selectedWork)
+        assertNull(cleared.pullInfo)
+        assertTrue(cleared.pullReviews.isEmpty())
+        assertTrue(cleared.reviewComments.isEmpty())
+        assertTrue(cleared.timeline.isEmpty())
+        assertFalse(cleared.pullContextLoading)
+        assertNull(cleared.pullContextError)
+
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context reloaded") {
+            val d = vm.state.value.detail
+            d?.pullInfo != null && d.reviewComments.isNotEmpty() && d.timeline.isNotEmpty() && !d.pullContextLoading
+        }
+        vm.switchAccount(2)
+        awaitUntil("bob signed in") { vm.state.value.account?.login == "bob" && !vm.state.value.loading }
+        assertNull(vm.state.value.detail)
+        assertTrue(vm.state.value.detailStack.isEmpty())
+    }
+
+    @Test
+    fun loadReviewCommentsAppendDeduplicatesPages() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls/7/comments"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[{"id":1,"body":"one"},{"id":2,"body":"two"}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> json("""[{"id":2,"body":"two"},{"id":3,"body":"three"}]""")
+            }
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("review comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.reviewComments.map { it.id } == listOf(1L, 2L) && d.reviewCommentsNext
+        }
+        vm.loadReviewComments(append = true)
+        awaitUntil("review comments appended") {
+            val d = vm.state.value.detail
+            d?.reviewComments?.map { it.id } == listOf(1L, 2L, 3L) &&
+                !d.reviewCommentsLoading && d.reviewCommentsPage == 2 && !d.reviewCommentsNext
+        }
+        assertEquals(2, requests.count { it.path == "/repos/demo/sample/pulls/7/comments" })
+    }
+
+    @Test
+    fun loadReviewsAppendDeduplicatesPages() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[{"id":1,"state":"COMMENTED"},{"id":2,"state":"APPROVED"}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> json("""[{"id":2,"state":"APPROVED"},{"id":3,"state":"CHANGES_REQUESTED"}]""")
+            }
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("reviews loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.pullReviews.map { it.id } == listOf(1L, 2L) && d.reviewsNext
+        }
+        vm.loadReviews(append = true)
+        awaitUntil("reviews appended") {
+            val d = vm.state.value.detail
+            d?.pullReviews?.map { it.id } == listOf(1L, 2L, 3L) &&
+                !d.reviewsLoading && d.reviewsPage == 2 && !d.reviewsNext
+        }
+        assertEquals(2, requests.count { it.path == "/repos/demo/sample/pulls/7/reviews" })
+    }
+
+    @Test
+    fun overlappingPaginationRequestsKeepIndependentLoadingChannels() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val reviewsStarted = CountDownLatch(1)
+        val releaseReviews = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[{"id":1,"state":"COMMENTED"}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> {
+                    reviewsStarted.countDown()
+                    try {
+                        assertTrue("reviews request not released", releaseReviews.await(5, TimeUnit.SECONDS))
+                    } finally {
+                        releaseReviews.countDown()
+                    }
+                    json("""[{"id":2,"state":"APPROVED"}]""")
+                }
+            }
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[{"id":1,"body":"one"}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> json("""[{"id":2,"body":"two"}]""")
+            }
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("context loaded with next pages") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.reviewsNext && d.reviewCommentsNext
+        }
+        vm.loadReviews(append = true)
+        awaitUntil("reviews page request started") { reviewsStarted.count == 0L }
+        assertTrue(vm.state.value.detail?.reviewsLoading == true)
+        vm.loadReviewComments(append = true)
+        awaitUntil("review comments appended while reviews pending") {
+            val d = vm.state.value.detail
+            d?.reviewComments?.map { it.id } == listOf(1L, 2L) &&
+                !d.reviewCommentsLoading && d.reviewCommentsPage == 2 && !d.reviewCommentsNext
+        }
+        assertTrue(vm.state.value.detail?.reviewsLoading == true)
+        releaseReviews.countDown()
+        awaitUntil("reviews appended") {
+            val d = vm.state.value.detail
+            d?.pullReviews?.map { it.id } == listOf(1L, 2L) &&
+                !d.reviewsLoading && d.reviewsPage == 2 && !d.reviewsNext
+        }
+        assertFalse(vm.state.value.detail!!.reviewsLoading)
+        vm.loadReviews(append = false)
+        awaitUntil("reviews reloaded") {
+            val d = vm.state.value.detail
+            d?.pullReviews?.map { it.id } == listOf(1L) &&
+                !d.reviewsLoading && d.reviewsPage == 1 && d.reviewsNext
+        }
+    }
+
+    @Test
+    fun backRestoresPullContextErrorAndReloadsAfterPartialFailure() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { json("""{"message":"denied"}""", 403) }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":101,"number":8,"title":"Another issue","state":"open","html_url":"https://github.com/demo/sample/issues/8"}""")
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("partial failure recorded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.pullInfo != null && d.pullContextError != null
+        }
+        assertEquals(1, requests.count { it.path == "/repos/demo/sample/pulls/7/reviews" })
+        handlers["/repos/demo/sample/pulls/7/reviews"] = {
+            json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/issues/8"))
+        awaitUntil("issue 8 opened") {
+            vm.state.value.detail?.selectedWork?.number == 8 && vm.state.value.detailStack.size == 1
+        }
+        assertTrue(vm.back())
+        awaitUntil("pull context reloaded after back") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.pullContextError == null && d.pullReviews.isNotEmpty()
+        }
+        assertTrue(requests.count { it.path == "/repos/demo/sample/pulls/7/reviews" } >= 2)
+        assertEquals("carol", vm.state.value.detail?.pullReviews?.singleOrNull()?.user?.login)
+    }
+
+    @Test
+    fun setWorkStateReloadsPullContextForSelectedPull() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var closed = false
+        handlers["/repos/demo/sample/pulls/7"] = { request ->
+            if (request.method == "PATCH") {
+                closed = true
+                json("""{"id":100,"number":7,"title":"Fix bug","state":"closed","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}""")
+            } else {
+                val state = if (closed) "closed" else "open"
+                json("""{"number":7,"state":"$state","merged":false,"draft":false,"head":{"ref":"feature/x"},"base":{"ref":"main"},"additions":5,"deletions":2,"changed_files":3}""")
+            }
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("open context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.pullInfo?.state == "open"
+        }
+        vm.setWorkState(7, pull = true, state = "closed")
+        awaitUntil("context reloaded after write") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && d.selectedWork?.state == "closed" &&
+                !d.writeBusy && !d.pullContextLoading && d.pullInfo?.state == "closed"
+        }
+        val d = vm.state.value.detail!!
+        assertEquals("closed", d.selectedWork?.state)
+        assertEquals("Closed", pullRequestStatusLabel(d.pullInfo!!))
     }
 }

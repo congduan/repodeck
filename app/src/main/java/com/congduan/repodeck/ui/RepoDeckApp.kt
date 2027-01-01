@@ -800,6 +800,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
             listState = workListState,
             segmentGap = WorkItemGap,
         )
+        val isPull = work != null && (work.pullRequest != null || d.tab == DetailTab.Pulls)
         LazyColumn(modifier.fillMaxHeight(), state = workListState, contentPadding = PaddingValues(18.dp),
             verticalArrangement = Arrangement.spacedBy(WorkItemGap)) {
             item {
@@ -807,12 +808,54 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     work?.let { "#${it.number} · ${it.state} · ${it.user?.login.orEmpty()}" }
                         ?: release?.tagName.orEmpty())
             }
+            if (isPull) {
+                val pullInfo = d.pullInfo
+                when {
+                    pullInfo != null -> item { PullMetaCard(pullInfo, d.pullContextLoading) }
+                    d.pullContextLoading -> item { PullContextLoadingCard() }
+                }
+                d.pullContextError?.let { error ->
+                    item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
             item { OutlinedButton(onClick = { openExternal(context, work?.htmlUrl ?: release?.htmlUrl) },
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
             markdownCard(bodyState, segmentGap = WorkItemGap)
             if (work != null) {
+                if (isPull) {
+                    if (d.pullReviews.isNotEmpty()) {
+                        item { Text("Reviews", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                        items(d.pullReviews, key = { "review-${it.id}" }) { review ->
+                            ReviewCard(review, linkBase, imageBase, openLink)
+                        }
+                        if (d.reviewsNext) item {
+                            MoreButton(d.reviewsLoading) { vm.loadReviews(append = true) }
+                        }
+                    }
+                    if (d.reviewComments.isNotEmpty()) {
+                        item { Text("Review comments", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                        items(d.reviewComments, key = { "review-comment-${it.id}" }) { comment ->
+                            ReviewCommentCard(comment, d.writeBusy,
+                                onQuote = if (signedIn) ({
+                                    commentText = quoteComment(comment.body.orEmpty(), commentText)
+                                }) else null,
+                                linkBase = linkBase, imageBase = imageBase, onLinkClick = openLink)
+                        }
+                    }
+                    if (d.reviewCommentsNext) item {
+                        MoreButton(d.reviewCommentsLoading) { vm.loadReviewComments(append = true) }
+                    }
+                    val timelineLines = d.timeline.mapNotNull { timelineSummary(it) }
+                    if (timelineLines.isNotEmpty()) {
+                        item { Text("Timeline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                        items(timelineLines) { line ->
+                            Text("• $line", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 if (signedIn) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -833,6 +876,9 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 items(d.comments, key = { it.id }) { c ->
                     CommentCard(c, mine = account != null && c.user?.login != null && c.user?.login == account.login,
                         busy = d.writeBusy, onEdit = { commentEdit = c }, onDelete = { vm.deleteComment(work.number, c.id) },
+                        onQuote = if (signedIn) ({
+                            commentText = quoteComment(c.body.orEmpty(), commentText)
+                        }) else null,
                         linkBase = linkBase, imageBase = imageBase, onLinkClick = openLink)
                 }
                 if (!d.commentsLoading && d.comments.isEmpty()) item {
@@ -1103,6 +1149,7 @@ private fun CommentCard(
     busy: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onQuote: (() -> Unit)? = null,
     linkBase: String? = null,
     imageBase: String? = null,
     onLinkClick: ((String) -> Unit)? = null,
@@ -1130,10 +1177,119 @@ private fun CommentCard(
             }
             if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true,
                 linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
-            if (mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
-                TextButton(onClick = { confirmDelete = true }, enabled = !busy) { Text("Delete") }
+            if (onQuote != null || mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onQuote != null) TextButton(onClick = onQuote) { Text("Quote") }
+                if (mine) {
+                    TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
+                    TextButton(onClick = { confirmDelete = true }, enabled = !busy) { Text("Delete") }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun PullMetaCard(info: PullRequestInfo, loading: Boolean) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Text("${info.head.ref.ifBlank { "?" }} → ${info.base.ref.ifBlank { "?" }}",
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                BadgeTag(pullRequestStatusLabel(info))
+            }
+            Text("+${info.additions} −${info.deletions} · ${info.changedFiles} files",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun PullContextLoadingCard() {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("Loading pull request details…", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReviewCard(
+    r: PullReview,
+    linkBase: String?,
+    imageBase: String?,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Avatar(r.user, 28)
+                Text(r.user?.login ?: "ghost", fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                BadgeTag(reviewStateLabel(r.state))
+                Text(r.submittedAt?.take(10).orEmpty(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!r.body.isNullOrBlank()) MarkdownCard(source = r.body!!, compact = true,
+                linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
+        }
+    }
+}
+
+@Composable
+private fun ReviewCommentCard(
+    c: PullReviewComment,
+    busy: Boolean,
+    onQuote: (() -> Unit)?,
+    linkBase: String?,
+    imageBase: String?,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Avatar(c.user, 28)
+                Text(c.user?.login ?: "ghost", fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Text(c.createdAt?.take(10).orEmpty(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            c.path?.takeIf { it.isNotBlank() }?.let { path ->
+                Text(path, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            c.diffHunk?.takeIf { it.isNotBlank() }?.let { hunk -> DiffHunkBlock(hunk) }
+            if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true,
+                linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
+            if (onQuote != null) Row {
+                TextButton(onClick = onQuote, enabled = !busy) { Text("Quote") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffHunkBlock(hunk: String) {
+    val lines = hunk.trimEnd('\n').lines()
+    val shown = if (lines.size > 6) listOf("…") + lines.takeLast(6) else lines
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp)) {
+            Text(shown.joinToString("\n"),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                softWrap = false)
         }
     }
 }

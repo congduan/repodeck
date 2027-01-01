@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+### Added
+- Pull request detail now shows a discussion context (read-only): a metadata header with the `head → base` branch flow, status (Merged / Open / Closed / Draft) and `+additions −deletions · N files`; review summary cards with reviewer, state badge (Approved / Changes requested / Commented / Dismissed / Pending), date and optional Markdown body; inline review comments with `path`, a monospace `diff_hunk` snippet limited to the last 6 lines, author/date/body and "Load more" pagination (append with de-duplication); and a key-event timeline (merged, closed, reopened, renamed, labeled, unlabeled, assigned; other events skipped) loaded from the first page of 100 events.
+- Quote reply on comment cards (signed-in only): the "Quote" button prefixes each line of the comment body with `> ` (blank lines as `>`), preserves the original indentation and trailing whitespace, appends it after any existing draft separated by a blank line and leaves a trailing blank line; it never submits automatically.
+
+### Changed
+- `GitHubApi` adds cached `pull`, `pullReviews`, `pullReviewComments` and `timeline` endpoints with new `CacheKeys` entries. Cache invalidation now also clears a pull request's metadata, reviews, review comments and timeline when the work item is updated, the pull request's timeline prefix when a comment is created, and the repository timeline prefix when a comment is edited or deleted.
+- `DetailState` carries the pull request metadata, reviews, inline review comments (with pagination state), timeline, loading flag and first error. The four context requests load concurrently, a failure in one (HTTP error or network) is recorded without blocking the others, and dedicated pull-context and pagination jobs are cancelled alongside comment loads on navigation, tab/repository changes, sign-out and account switches with session epoch and repository/pull-request identity checks.
+
+### Tests
+- New JVM suite `PullDiscussionTest` (9 cases) covering `quoteComment` (empty body, multi-line, existing draft, preserved indentation and trailing whitespace, repeated quotes without extra blank lines), `timelineSummary` (key events, skipped events, missing fields and dates), `reviewStateLabel` and `pullRequestStatusLabel`.
+- `GitHubApiTest` gains 7 cases for the pull, reviews, review comment and timeline endpoints (paths, pagination parameters, payload parsing, caching) plus cache invalidation on work updates and comment create/edit/delete.
+- `CacheKeysTest` covers the new pull/review/timeline keys, their prefix isolation and component escaping.
+- `DeckViewModelTest` gains 9 cases: concurrent context loading into state, partial failure isolation, ordinary issues never requesting pull endpoints, clearing context on back and account switch, review-comment pagination de-duplication, review pagination de-duplication, reloading context after a write, overlapping review and review-comment pagination with independent loading channels, and restoring a failed PR context error across the back stack and reloading it.
+
+### Docs
+- README (English and Chinese), `SUPPORT.md` known limitations, `docs/ROADMAP.md` (REQ-11 marked as v0.12.0 part one, left unchecked) and the project website describe the read-only PR discussion context and quote reply, and state the remaining boundaries: Reactions are not supported yet, the timeline only loads the first 100 events, and starting or submitting a review is not supported.
+
 ## [0.11.0] - 2027-01-01
 
 ### Added

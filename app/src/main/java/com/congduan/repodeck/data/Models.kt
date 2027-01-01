@@ -78,6 +78,60 @@ data class WorkComment(
 )
 
 @Serializable
+data class PullBranchRef(val ref: String = "")
+
+@Serializable
+data class PullRequestInfo(
+    val number: Int = 0,
+    val state: String = "",
+    val merged: Boolean = false,
+    val draft: Boolean = false,
+    val head: PullBranchRef = PullBranchRef(),
+    val base: PullBranchRef = PullBranchRef(),
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    @SerialName("changed_files") val changedFiles: Int = 0,
+)
+
+@Serializable
+data class PullReview(
+    val id: Long = 0,
+    val user: User? = null,
+    val state: String = "",
+    val body: String? = null,
+    @SerialName("submitted_at") val submittedAt: String? = null,
+)
+
+@Serializable
+data class PullReviewComment(
+    val id: Long = 0,
+    val user: User? = null,
+    val body: String? = null,
+    val path: String? = null,
+    @SerialName("diff_hunk") val diffHunk: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class RenameInfo(
+    val from: String? = null,
+    val to: String? = null,
+)
+
+@Serializable
+data class LabelInfo(val name: String? = null)
+
+@Serializable
+data class TimelineEvent(
+    val event: String = "",
+    val actor: User? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    val rename: RenameInfo? = null,
+    val label: LabelInfo? = null,
+    val assignee: User? = null,
+)
+
+@Serializable
 data class Release(
     val id: Long,
     @SerialName("tag_name") val tagName: String,

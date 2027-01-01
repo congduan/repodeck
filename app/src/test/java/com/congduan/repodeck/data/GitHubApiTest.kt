@@ -886,4 +886,175 @@ class GitHubApiTest {
         assertSame(sentinel, error)
         assertNull(cache.snapshot("acct-1", CacheKeys.search("kotlin", "stars", 1)))
     }
+
+    // ---- Pull request discussion context ----
+
+    @Test fun pullFetchesHeadBaseStateAndStats() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"number":7,"state":"open","merged":false,"draft":true,"head":{"ref":"feature/x"},"base":{"ref":"main"},"additions":12,"deletions":3,"changed_files":4}"""
+        ).addHeader("ETag", "\"pr1\""))
+        val info = api.pull(repo, 7, "tok")
+        assertEquals(7, info.number)
+        assertEquals("open", info.state)
+        assertFalse(info.merged)
+        assertTrue(info.draft)
+        assertEquals("feature/x", info.head.ref)
+        assertEquals("main", info.base.ref)
+        assertEquals(12, info.additions)
+        assertEquals(3, info.deletions)
+        assertEquals(4, info.changedFiles)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/pulls/7", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+        assertNotNull(cache.snapshot("acct-1", CacheKeys.pull("demo", "project", 7)))
+    }
+
+    @Test fun pullReviewsUsesPagedEndpointAndParsesFields() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """[{"id":11,"user":{"login":"carol"},"state":"CHANGES_REQUESTED","body":"Please fix","submitted_at":"2027-01-01T10:00:00Z"}]"""
+        ).addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        val page = api.pullReviews(repo, 7, "tok", 2)
+        assertTrue(page.hasNext)
+        val review = page.items.single()
+        assertEquals(11L, review.id)
+        assertEquals("carol", review.user?.login)
+        assertEquals("CHANGES_REQUESTED", review.state)
+        assertEquals("Please fix", review.body)
+        assertEquals("2027-01-01T10:00:00Z", review.submittedAt)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/pulls/7/reviews", req.requestUrl!!.encodedPath)
+        assertEquals("2", req.requestUrl!!.queryParameter("page"))
+        assertEquals("30", req.requestUrl!!.queryParameter("per_page"))
+        assertNotNull(cache.snapshot("acct-1", CacheKeys.pullReviews("demo", "project", 7, 2)))
+    }
+
+    @Test fun pullReviewCommentsParseDiffHunkAndPagination() = runTest {
+        val cache = useCache("guest")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """[{"id":21,"user":{"login":"dave"},"body":"Nit","path":"src/a.kt","diff_hunk":"@@ -1,2 +1,2 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z"}]"""
+        ))
+        val page = api.pullReviewComments(repo, 7, null, 3)
+        assertFalse(page.hasNext)
+        val comment = page.items.single()
+        assertEquals(21L, comment.id)
+        assertEquals("dave", comment.user?.login)
+        assertEquals("Nit", comment.body)
+        assertEquals("src/a.kt", comment.path)
+        assertTrue(comment.diffHunk!!.contains("@@ -1,2 +1,2 @@"))
+        assertEquals("2027-01-01T11:00:00Z", comment.createdAt)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/pulls/7/comments", req.requestUrl!!.encodedPath)
+        assertEquals("3", req.requestUrl!!.queryParameter("page"))
+        assertEquals("30", req.requestUrl!!.queryParameter("per_page"))
+        assertNull(req.getHeader("Authorization"))
+        assertNotNull(cache.snapshot("guest", CacheKeys.pullReviewComments("demo", "project", 7, 3)))
+    }
+
+    @Test fun timelineFetchesFirstPageWithHundredItemsAndParsesPayloads() = runTest {
+        val cache = useCache("guest")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""
+            [
+              {"event":"merged","actor":{"login":"alice"},"created_at":"2027-01-01T12:00:00Z"},
+              {"event":"renamed","actor":{"login":"alice"},"rename":{"from":"old","to":"new"},"created_at":"2027-01-02T12:00:00Z"},
+              {"event":"labeled","actor":{"login":"alice"},"label":{"name":"bug"},"created_at":"2027-01-03T12:00:00Z"},
+              {"event":"assigned","actor":{"login":"alice"},"assignee":{"login":"bob"},"created_at":"2027-01-04T12:00:00Z"},
+              {"event":"commented","actor":{"login":"carol"},"created_at":"2027-01-05T12:00:00Z"}
+            ]
+        """.trimIndent()))
+        val events = api.timeline(repo, 7, null)
+        assertEquals(listOf("merged", "renamed", "labeled", "assigned", "commented"), events.map { it.event })
+        assertEquals("alice", events.first().actor?.login)
+        assertEquals("2027-01-01T12:00:00Z", events.first().createdAt)
+        assertEquals("new", events[1].rename?.to)
+        assertEquals("bug", events[2].label?.name)
+        assertEquals("bob", events[3].assignee?.login)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/issues/7/timeline", req.requestUrl!!.encodedPath)
+        assertEquals("1", req.requestUrl!!.queryParameter("page"))
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertNull(req.getHeader("Authorization"))
+        assertNotNull(cache.snapshot("guest", CacheKeys.timeline("demo", "project", 7)))
+    }
+
+    @Test fun updateWorkInvalidatesPullContextKeysForThatPullOnly() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val pullKey = CacheKeys.pull("demo", "app", 7)
+        val reviewsKey = CacheKeys.pullReviews("demo", "app", 7, 1)
+        val commentsKey = CacheKeys.pullReviewComments("demo", "app", 7, 1)
+        val timelineKey = CacheKeys.timeline("demo", "app", 7)
+        val otherPullKey = CacheKeys.pull("demo", "app", 8)
+        val otherReviewsKey = CacheKeys.pullReviews("demo", "app", 8, 1)
+        val otherTimelineKey = CacheKeys.timeline("demo", "app", 8)
+        listOf(pullKey, reviewsKey, commentsKey, timelineKey, otherPullKey, otherReviewsKey, otherTimelineKey)
+            .forEach { cache.seed("acct-1", it, "{}") }
+        cache.seed("acct-2", pullKey, "{}")
+
+        server.enqueue(MockResponse().setBody(
+            """{"id":11,"number":7,"title":"Fixed","state":"closed","html_url":"https://github.com/demo/app/pull/7"}"""))
+        api.updateWork(repo, pull = true, number = 7, token = "tok", state = "closed")
+
+        assertNull(cache.snapshot("acct-1", pullKey))
+        assertNull(cache.snapshot("acct-1", reviewsKey))
+        assertNull(cache.snapshot("acct-1", commentsKey))
+        assertNull(cache.snapshot("acct-1", timelineKey))
+        assertNotNull(cache.snapshot("acct-1", otherPullKey))
+        assertNotNull(cache.snapshot("acct-1", otherReviewsKey))
+        assertNotNull(cache.snapshot("acct-1", otherTimelineKey))
+        assertNotNull(cache.snapshot("acct-2", pullKey))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewsPrefix("demo", "app", 7)))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsPrefix("demo", "app", 7)))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.timelinePrefix("demo", "app", 7)))
+    }
+
+    @Test fun createCommentInvalidatesTimelineForThatIssue() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val timeline7 = CacheKeys.timeline("demo", "app", 7)
+        val timeline8 = CacheKeys.timeline("demo", "app", 8)
+        cache.seed("acct-1", timeline7, "[]")
+        cache.seed("acct-1", timeline8, "[]")
+
+        server.enqueue(MockResponse().setBody("""{"id":99,"body":"hello","user":{"login":"demo"}}"""))
+        api.createComment(repo, 7, "tok", "hello")
+
+        assertNull(cache.snapshot("acct-1", timeline7))
+        assertNotNull(cache.snapshot("acct-1", timeline8))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.timelinePrefix("demo", "app", 7)))
+    }
+
+    @Test fun updateAndDeleteCommentInvalidateRepositoryTimelinePrefix() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val timeline7 = CacheKeys.timeline("demo", "app", 7)
+        val timeline8 = CacheKeys.timeline("demo", "app", 8)
+        val otherRepo = CacheKeys.timeline("demo", "other", 7)
+        fun seedAll() {
+            cache.seed("acct-1", timeline7, "[]")
+            cache.seed("acct-1", timeline8, "[]")
+            cache.seed("acct-1", otherRepo, "[]")
+        }
+
+        seedAll()
+        server.enqueue(MockResponse().setBody("""{"id":99,"body":"edited"}"""))
+        api.updateComment(repo, 99, "tok", "edited")
+        assertNull(cache.snapshot("acct-1", timeline7))
+        assertNull(cache.snapshot("acct-1", timeline8))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.timelineRepoPrefix("demo", "app")))
+
+        seedAll()
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.deleteComment(repo, 99, "tok")
+        assertNull(cache.snapshot("acct-1", timeline7))
+        assertNull(cache.snapshot("acct-1", timeline8))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+    }
 }

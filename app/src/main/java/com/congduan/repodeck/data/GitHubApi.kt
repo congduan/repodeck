@@ -563,8 +563,53 @@ class GitHubApi internal constructor(
         invalidateScope(scopeAtStart) { cache, scope ->
             cache.remove(scope, CacheKeys.workItem(repo.owner.login, repo.name, number))
             cache.removePrefix(scope, CacheKeys.workPrefix(repo.owner.login, repo.name))
+            cache.remove(scope, CacheKeys.pull(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.pullReviewsPrefix(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.pullReviewCommentsPrefix(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.timelinePrefix(repo.owner.login, repo.name, number))
         }
         return json.decodeFromString(r.body)
+    }
+
+    suspend fun pull(repo: Repo, number: Int, token: String?): PullRequestInfo {
+        val fetched = fetchCached(
+            CacheKeys.pull(repo.owner.login, repo.name, number),
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString()),
+            token,
+        )
+        return json.decodeFromString(fetched.result.body)
+    }
+
+    suspend fun pullReviews(repo: Repo, number: Int, token: String?, page: Int): Page<PullReview> {
+        val fetched = fetchCached(
+            CacheKeys.pullReviews(repo.owner.login, repo.name, number, page),
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "reviews"),
+            token,
+            pageQuery(page),
+        )
+        val r = fetched.result
+        return Page(json.decodeFromString(r.body), r.next, fetched.fromCache)
+    }
+
+    suspend fun pullReviewComments(repo: Repo, number: Int, token: String?, page: Int): Page<PullReviewComment> {
+        val fetched = fetchCached(
+            CacheKeys.pullReviewComments(repo.owner.login, repo.name, number, page),
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "comments"),
+            token,
+            pageQuery(page),
+        )
+        val r = fetched.result
+        return Page(json.decodeFromString(r.body), r.next, fetched.fromCache)
+    }
+
+    suspend fun timeline(repo: Repo, number: Int, token: String?): List<TimelineEvent> {
+        val fetched = fetchCached(
+            CacheKeys.timeline(repo.owner.login, repo.name, number),
+            repoPath(repo.owner.login, repo.name, "issues", number.toString(), "timeline"),
+            token,
+            pageQuery(1, perPage = 100),
+        )
+        return json.decodeFromString(fetched.result.body)
     }
 
     suspend fun comments(repo: Repo, number: Int, token: String?, page: Int): Page<WorkComment> {
@@ -585,6 +630,7 @@ class GitHubApi internal constructor(
             token, method = "POST", body = payload)
         invalidateScope(scopeAtStart) { cache, scope ->
             cache.removePrefix(scope, CacheKeys.commentsPrefix(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.timelinePrefix(repo.owner.login, repo.name, number))
         }
         return json.decodeFromString(r.body)
     }
@@ -597,6 +643,7 @@ class GitHubApi internal constructor(
         // The comment id does not carry its issue number, so drop this repository's comment pages.
         invalidateScope(scopeAtStart) { cache, scope ->
             cache.removePrefix(scope, CacheKeys.commentsRepoPrefix(repo.owner.login, repo.name))
+            cache.removePrefix(scope, CacheKeys.timelineRepoPrefix(repo.owner.login, repo.name))
         }
         return json.decodeFromString(r.body)
     }
@@ -607,6 +654,7 @@ class GitHubApi internal constructor(
             token, method = "DELETE")
         invalidateScope(scopeAtStart) { cache, scope ->
             cache.removePrefix(scope, CacheKeys.commentsRepoPrefix(repo.owner.login, repo.name))
+            cache.removePrefix(scope, CacheKeys.timelineRepoPrefix(repo.owner.login, repo.name))
         }
     }
 
