@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -43,17 +46,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -73,12 +86,291 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Optional handler so host screens can intercept links for in-app navigation. */
 internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /** Heading anchor targets registered by the current Markdown card. */
 private val LocalAnchorTargets = staticCompositionLocalOf<MutableMap<String, BringIntoViewRequester>> { mutableMapOf() }
+
+private val nextCardId = AtomicInteger(0)
+
+/** One card-shaped slice of a lazy Markdown card; only the outer edges are rounded. */
+internal data class CardSegment(val roundedTop: Boolean, val roundedBottom: Boolean)
+
+/**
+ * Splits a Markdown card into per-block segments so each top-level block can be a lazy list item.
+ * A truncated document gets an extra trailing segment for the notice.
+ */
+internal fun markdownCardSegments(blockCount: Int, truncated: Boolean): List<CardSegment> {
+    val contentCount = when {
+        blockCount > 0 -> blockCount
+        truncated -> 1
+        else -> 0
+    }
+    val total = contentCount + if (truncated) 1 else 0
+    if (total == 0) return listOf(CardSegment(roundedTop = true, roundedBottom = true))
+    return List(total) { index ->
+        CardSegment(roundedTop = index == 0, roundedBottom = index == total - 1)
+    }
+}
+
+/** A heading found anywhere in a document: its top-level block index and canonical anchor. */
+internal data class HeadingAnchor(val blockIndex: Int, val anchor: String)
+
+private fun collectHeadingAnchors(block: MdBlock, topIndex: Int, out: MutableList<HeadingAnchor>) {
+    when (block) {
+        is MdBlock.Heading -> out += HeadingAnchor(topIndex, block.anchor)
+        is MdBlock.Quote -> block.blocks.forEach { collectHeadingAnchors(it, topIndex, out) }
+        else -> Unit
+    }
+}
+
+/**
+ * Finds the heading matching [rawAnchor] anywhere in [blocks], including headings nested inside
+ * quotes, and returns its top-level block index plus canonical anchor.
+ */
+internal fun findHeadingAnchor(blocks: List<MdBlock>, rawAnchor: String): HeadingAnchor? {
+    val decoded = runCatching { URLDecoder.decode(rawAnchor, "UTF-8") }.getOrDefault(rawAnchor)
+    val candidates = listOf(rawAnchor, decoded)
+    val headings = mutableListOf<HeadingAnchor>()
+    blocks.forEachIndexed { index, block -> collectHeadingAnchors(block, index, headings) }
+    candidates.forEach { candidate ->
+        headings.firstOrNull { it.anchor == candidate }?.let { return it }
+    }
+    candidates.forEach { candidate ->
+        headings.firstOrNull { it.anchor.equals(candidate, ignoreCase = true) }?.let { return it }
+    }
+    return null
+}
+
+/** Top-level block index of the heading matching [rawAnchor], if any. */
+internal fun headingIndexForAnchor(blocks: List<MdBlock>, rawAnchor: String): Int? =
+    findHeadingAnchor(blocks, rawAnchor)?.blockIndex
+
+/**
+ * Slot height a card segment reports to its host list after it absorbs [gap] dp of list spacing.
+ * A segment shorter than [gap] still fills the gap it overlaps so the card stays seamless.
+ */
+internal fun segmentSlotHeight(measuredHeight: Int, gap: Int): Int =
+    (measuredHeight.coerceAtLeast(gap) - gap).coerceAtLeast(0)
+
+/**
+ * Finds the absolute item index of the first segment of the card that owns [cardId] among the
+ * currently visible lazy items. Returns null when no segment of the card is visible.
+ */
+internal fun markdownCardStartIndex(cardId: String, visible: List<Pair<Int, String?>>): Int? {
+    val prefix = "repodeck.md:$cardId#"
+    for ((absoluteIndex, contentType) in visible) {
+        if (contentType == null || !contentType.startsWith(prefix)) continue
+        val relativeIndex = contentType.removePrefix(prefix).toIntOrNull() ?: continue
+        return absoluteIndex - relativeIndex
+    }
+    return null
+}
+
+/** State shared by all lazy segments of one Markdown card. */
+@Stable
+class MarkdownCardState internal constructor(
+    val parsed: ParsedMarkdown,
+    val anchors: MutableMap<String, BringIntoViewRequester>,
+    val cardId: String,
+    val onLink: (String) -> Unit,
+)
+
+/**
+ * Builds the shared state for a lazy Markdown card. Must be called from a composable scope outside
+ * the target `LazyColumn` so the parsed blocks survive segment recycling.
+ */
+@Composable
+fun rememberMarkdownCardState(
+    source: String,
+    linkBase: String? = null,
+    imageBase: String? = null,
+    onLinkClick: ((String) -> Unit)? = null,
+    listState: LazyListState? = null,
+    segmentGap: Dp = 0.dp,
+): MarkdownCardState {
+    val parsed = remember(source, linkBase, imageBase) {
+        MarkdownParser.parse(source, linkBase = linkBase, imageBase = imageBase)
+    }
+    val anchors = remember(parsed) { mutableMapOf<String, BringIntoViewRequester>() }
+    val cardId = remember { "card-${nextCardId.incrementAndGet()}" }
+    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    val currentOnLinkClick = rememberUpdatedState(onLinkClick)
+    val currentListState = rememberUpdatedState(listState)
+    // Non-first segments are drawn `segmentGap` above their slot (see markdownCard), so a plain
+    // scroll-to-index would clip the heading; push the target down by the gap plus breathing room.
+    val density = LocalDensity.current
+    val anchorScrollOffset = remember(density, segmentGap) {
+        -with(density) { (segmentGap + 8.dp).roundToPx() }
+    }
+    val onLink: (String) -> Unit = remember(parsed, anchors, cardId, scope, uriHandler, anchorScrollOffset) {
+        { url ->
+            if (url.startsWith("#")) {
+                val raw = url.substring(1)
+                val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                val candidates = listOf(raw, decoded)
+                val target = candidates.firstNotNullOfOrNull { slug -> anchors[slug] }
+                    ?: candidates.firstNotNullOfOrNull { slug ->
+                        anchors.entries.firstOrNull { it.key.equals(slug, ignoreCase = true) }?.value
+                    }
+                if (target != null) {
+                    scope.launch { target.bringIntoView() }
+                } else {
+                    val state = currentListState.value
+                    if (state != null) {
+                        val headingIndex = findHeadingAnchor(parsed.blocks, raw)?.blockIndex
+                        val start = markdownCardStartIndex(
+                            cardId,
+                            state.layoutInfo.visibleItemsInfo.map { it.index to it.contentType as? String },
+                        )
+                        if (headingIndex != null && start != null) {
+                            val index = (start + headingIndex).coerceAtLeast(0)
+                            scope.launch {
+                                state.animateScrollToItem(index, anchorScrollOffset)
+                            }
+                        }
+                    }
+                }
+            } else {
+                val click = currentOnLinkClick.value
+                if (click != null) click(url) else uriHandler.openUri(url)
+            }
+        }
+    }
+    return remember(parsed, anchors, cardId, onLink) {
+        MarkdownCardState(parsed = parsed, anchors = anchors, cardId = cardId, onLink = onLink)
+    }
+}
+
+/** Renders a Markdown card as one lazy item per top-level block. */
+fun LazyListScope.markdownCard(
+    state: MarkdownCardState,
+    compact: Boolean = false,
+    segmentGap: Dp = 0.dp,
+) {
+    val blockCount = state.parsed.blocks.size
+    val segments = markdownCardSegments(blockCount, state.parsed.truncated)
+    segments.forEachIndexed { index, segment ->
+        item(contentType = "repodeck.md:${state.cardId}#$index") {
+            // The outer LazyColumn already inserts `segmentGap` between items; pull non-first
+            // segments up and shrink their reported height so card segments stay seamless.
+            val gapModifier = if (index > 0 && segmentGap.value > 0f) {
+                Modifier.layout { measurable, constraints ->
+                    val gap = segmentGap.roundToPx()
+                    // Short segments (a divider, an empty paragraph) must still cover the gap they
+                    // overlap, otherwise the card background shows a hole where segments join.
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = maxOf(constraints.minHeight, gap.coerceAtMost(constraints.maxHeight))),
+                    )
+                    layout(placeable.width, segmentSlotHeight(placeable.height, gap)) {
+                        placeable.place(0, -gap)
+                    }
+                }
+            } else {
+                Modifier
+            }
+            MarkdownSegment(segment = segment, compact = compact, modifier = gapModifier) {
+                val isHint = state.parsed.truncated && index == segments.lastIndex
+                val block = if (isHint) null else state.parsed.blocks.getOrNull(index)
+                when {
+                    isHint -> Text(
+                        "Preview truncated. Open GitHub for the complete document.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    block != null -> CompositionLocalProvider(
+                        LocalMarkdownLinkHandler provides state.onLink,
+                        LocalAnchorTargets provides state.anchors,
+                    ) {
+                        SelectionContainer { BlockView(block) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownSegment(
+    segment: CardSegment,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    if (compact) {
+        Box(modifier.fillMaxWidth()) { content() }
+        return
+    }
+    val radius = 17.dp
+    val shape = RoundedCornerShape(
+        topStart = if (segment.roundedTop) radius else 0.dp,
+        topEnd = if (segment.roundedTop) radius else 0.dp,
+        bottomStart = if (segment.roundedBottom) radius else 0.dp,
+        bottomEnd = if (segment.roundedBottom) radius else 0.dp,
+    )
+    val borderColor = scheme.outlineVariant
+    val strokeWidth = 1.dp
+    val padding = PaddingValues(
+        start = 17.dp,
+        end = 17.dp,
+        top = if (segment.roundedTop) 17.dp else 5.dp,
+        bottom = if (segment.roundedBottom) 17.dp else 5.dp,
+    )
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(scheme.surface, shape)
+            .drawBehind {
+                val stroke = strokeWidth.toPx()
+                val half = stroke / 2f
+                val r = radius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+                val left = half
+                val right = size.width - half
+                val top = half
+                val bottom = size.height - half
+                val path = Path()
+                if (segment.roundedTop && segment.roundedBottom) {
+                    val corner = CornerRadius(r, r)
+                    path.addRoundRect(
+                        RoundRect(
+                            left = left, top = top, right = right, bottom = bottom,
+                            topLeftCornerRadius = corner, topRightCornerRadius = corner,
+                            bottomRightCornerRadius = corner, bottomLeftCornerRadius = corner,
+                        ),
+                    )
+                } else if (segment.roundedTop) {
+                    // Joining (bottom) edge is drawn flush so adjacent segments meet without a break.
+                    path.moveTo(left, size.height)
+                    path.lineTo(left, top + r)
+                    path.arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false)
+                    path.lineTo(right - r, top)
+                    path.arcTo(Rect(right - 2 * r, top, right, top + 2 * r), 270f, 90f, false)
+                    path.lineTo(right, size.height)
+                } else if (segment.roundedBottom) {
+                    path.moveTo(left, 0f)
+                    path.lineTo(left, bottom - r)
+                    path.arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 180f, -90f, false)
+                    path.lineTo(right - r, bottom)
+                    path.arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 90f, -90f, false)
+                    path.lineTo(right, 0f)
+                } else {
+                    path.moveTo(left, 0f)
+                    path.lineTo(left, size.height)
+                    path.moveTo(right, 0f)
+                    path.lineTo(right, size.height)
+                }
+                drawPath(path, color = borderColor, style = Stroke(stroke))
+            }
+            .padding(padding),
+    ) {
+        content()
+    }
+}
 
 /** Native Markdown card used for READMEs, issue/PR bodies and release notes. */
 @Composable
@@ -98,12 +390,8 @@ fun MarkdownCard(
     val wrappedLink: (String) -> Unit = { url ->
         if (url.startsWith("#")) {
             val raw = url.substring(1)
-            val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-            val candidates = listOf(raw, decoded)
-            val target = candidates.firstNotNullOfOrNull { slug -> anchorTargets[slug] }
-                ?: candidates.firstNotNullOfOrNull { slug ->
-                    anchorTargets.entries.firstOrNull { it.key.equals(slug, ignoreCase = true) }?.value
-                }
+            val found = findHeadingAnchor(parsed.blocks, raw)
+            val target = found?.anchor?.let { anchorTargets[it] }
             if (target != null) scope.launch { target.bringIntoView() }
         } else {
             if (onLinkClick != null) onLinkClick(url) else uriHandler.openUri(url)
@@ -145,8 +433,11 @@ private fun BlockView(block: MdBlock) {
         is MdBlock.Heading -> {
             val req = remember(block.anchor) { BringIntoViewRequester() }
             val targets = LocalAnchorTargets.current
-            SideEffect {
+            DisposableEffect(block.anchor, targets) {
                 if (block.anchor.isNotEmpty()) targets[block.anchor] = req
+                onDispose {
+                    if (block.anchor.isNotEmpty() && targets[block.anchor] === req) targets.remove(block.anchor)
+                }
             }
             Column(
                 Modifier.bringIntoViewRequester(req),
@@ -204,9 +495,10 @@ private fun BlockView(block: MdBlock) {
                             clipboard.setText(AnnotatedString(block.code))
                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(32.dp),
                     ) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code")
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code",
+                            modifier = Modifier.size(17.dp), tint = scheme.onSurfaceVariant)
                     }
                 }
             }

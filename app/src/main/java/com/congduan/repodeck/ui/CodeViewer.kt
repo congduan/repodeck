@@ -131,9 +131,10 @@ fun CodeFileCard(content: String, language: String?, modifier: Modifier = Modifi
                         clipboard.setText(AnnotatedString(content))
                         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code")
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code",
+                        modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             SelectionContainer {

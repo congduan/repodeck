@@ -12,7 +12,7 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [需求清单](docs/REQUIREMENTS.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.8.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.9.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 

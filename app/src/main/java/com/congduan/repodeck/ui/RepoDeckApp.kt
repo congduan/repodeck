@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,10 +50,15 @@ import coil.compose.AsyncImage
 import com.congduan.repodeck.data.*
 import com.congduan.repodeck.ui.markdown.CodeHighlighter
 import com.congduan.repodeck.ui.markdown.MarkdownCard
+import com.congduan.repodeck.ui.markdown.markdownCard
+import com.congduan.repodeck.ui.markdown.rememberMarkdownCardState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+
+private val DetailItemGap = 12.dp
+private val WorkItemGap = 16.dp
 
 private data class Nav(val destination: Destination, val title: String, val icon: ImageVector)
 private val tabs = listOf(
@@ -764,8 +770,17 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 onDismiss = { commentEdit = null },
                 onSave = { body -> commentEdit = null; vm.editComment(work.number, target.id, body) })
         }
-        LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val workListState = rememberLazyListState()
+        val bodyState = rememberMarkdownCardState(
+            source = work?.body ?: release?.body ?: "No description provided.",
+            linkBase = linkBase,
+            imageBase = imageBase,
+            onLinkClick = openLink,
+            listState = workListState,
+            segmentGap = WorkItemGap,
+        )
+        LazyColumn(modifier.fillMaxHeight(), state = workListState, contentPadding = PaddingValues(18.dp),
+            verticalArrangement = Arrangement.spacedBy(WorkItemGap)) {
             item {
                 ScreenHeading(work?.title ?: release?.name ?: release?.tagName.orEmpty(),
                     work?.let { "#${it.number} · ${it.state} · ${it.user?.login.orEmpty()}" }
@@ -775,7 +790,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
-            item { ReadingCard(work?.body ?: release?.body ?: "No description provided.", linkBase, imageBase, openLink) }
+            markdownCard(bodyState, segmentGap = WorkItemGap)
             if (work != null) {
                 if (signedIn) {
                     item {
@@ -876,8 +891,38 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         }
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             val tab = tabs[page]
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val listState = rememberLazyListState()
+            val fileNameLower = d.file?.name.orEmpty().lowercase(Locale.ROOT)
+            val codeIsMarkdown = fileNameLower.endsWith(".md") || fileNameLower.endsWith(".markdown")
+            val (fileLinkBase, fileImageBase) =
+                if (tab == DetailTab.Code && codeIsMarkdown) {
+                    LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, d.file?.path)
+                } else {
+                    null to null
+                }
+            val docSource = when (tab) {
+                DetailTab.Overview -> d.readme ?: "No README is available for this repository."
+                DetailTab.Code -> if (codeIsMarkdown) d.fileText.orEmpty() else ""
+                else -> ""
+            }
+            val docState = rememberMarkdownCardState(
+                source = docSource,
+                linkBase = when (tab) {
+                    DetailTab.Overview -> readmeLinkBase
+                    DetailTab.Code -> fileLinkBase
+                    else -> null
+                },
+                imageBase = when (tab) {
+                    DetailTab.Overview -> readmeImageBase
+                    DetailTab.Code -> fileImageBase
+                    else -> null
+                },
+                onLinkClick = openLink,
+                listState = listState,
+                segmentGap = DetailItemGap,
+            )
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
+                verticalArrangement = Arrangement.spacedBy(DetailItemGap)) {
             if (d.error != null) item { ErrorPanel(d.error, vm::refreshDetail) }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
@@ -915,7 +960,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                     if (d.loading && !d.readmeLoaded) item { LoadingPanel() }
                     else if (d.readmeError != null) item { ErrorPanel(d.readmeError, vm::refreshDetail) }
-                    else item { ReadingCard(d.readme ?: "No README is available for this repository.", readmeLinkBase, readmeImageBase, openLink) }
+                    else markdownCard(docState, segmentGap = DetailItemGap)
                 }
                 DetailTab.Code -> {
                     item {
@@ -937,16 +982,11 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     }
                     if (d.file != null) {
                         if (d.loading) item { LoadingPanel() }
-                        else if (d.fileText != null) item {
-                            val fileName = d.file?.name.orEmpty().lowercase(Locale.ROOT)
-                            val isMarkdown = fileName.endsWith(".md") || fileName.endsWith(".markdown")
-                            if (isMarkdown) {
-                                val (fileLinkBase, fileImageBase) = LinkPolicy.repositoryDocBases(
-                                    d.repo.fullName, d.displayRef, d.file?.path,
-                                )
-                                ReadingCard(d.fileText!!, fileLinkBase, fileImageBase, openLink)
+                        else if (d.fileText != null) {
+                            if (codeIsMarkdown) {
+                                markdownCard(docState, segmentGap = DetailItemGap)
                             } else {
-                                CodeFileCard(d.fileText!!, CodeHighlighter.languageForFileName(d.file?.name))
+                                item { CodeFileCard(d.fileText!!, CodeHighlighter.languageForFileName(d.file?.name)) }
                             }
                         }
                         else if (d.error == null) item { EmptyPanel("No text", "Open the file on GitHub.", Icons.Outlined.Code) }
@@ -1246,17 +1286,6 @@ private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewMo
             }
         }
     }
-}
-
-/** Deliberately native, safe reading surface. No HTML or JavaScript rendering. */
-@Composable
-private fun ReadingCard(
-    markdown: String,
-    linkBase: String? = null,
-    imageBase: String? = null,
-    onLinkClick: ((String) -> Unit)? = null,
-) {
-    MarkdownCard(source = markdown, linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
 }
 
 @Composable
