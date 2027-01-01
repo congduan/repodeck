@@ -10,7 +10,7 @@ RepoDeck is a developer preview maintained on a best-effort basis.
 
 - Sign-in requires a manually created personal access token; OAuth device flow is not available yet.
 - Notifications require a classic PAT with notification access; fine-grained tokens do not support the notifications endpoint.
-- Offline support is a network-first fallback: responses come from the network when it is reachable, and the Room cache is only served when a request fails in transport. Cached screens currently show a "Showing cached content · offline" notice on the home lists only; repository, issue and README detail screens reuse cached responses silently and do not offer a pull-to-refresh path back to live data other than retrying the action.
+- Offline support is a network-first fallback: responses come from the network when it is reachable, and the Room cache is only served when a request fails in transport. Cached screens currently show a "Showing cached content · offline" notice on the home lists only; repository, issue and README detail screens reuse cached responses silently. Home lists and the repository detail tabs (README, code, issue/PR and release lists) can be refreshed with pull-to-refresh; issue, pull request and release detail screens do not have pull-to-refresh yet.
 - Cached entries are capped at 256 KiB each and 32 MiB per account scope, so very large lists or files are not cached for offline use.
 - Binary files and files over 256 KiB are not shown inline.
 - On-device acceptance (screenshots, TalkBack, tablet layouts) has not been executed on physical hardware yet; see [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md).

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -110,7 +109,7 @@ fun CodeFileCard(content: String, language: String?, modifier: Modifier = Modifi
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -131,7 +130,6 @@ fun CodeFileCard(content: String, language: String?, modifier: Modifier = Modifi
                         clipboard.setText(AnnotatedString(content))
                         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code",
                         modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

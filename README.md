@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Requirements](docs/REQUIREMENTS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.10.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.11.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -23,7 +23,7 @@
 - Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the selected branch (contents API); tags are read-only.
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
 - Sign in with one or more GitHub accounts using personal access tokens stored in an Android Keystore AES/GCM-encrypted vault; switch accounts from the Account screen; explicit star/unstar operations verified against the server.
-- Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics.
+- Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics. Unified Material 3 shape and typography tokens (body, code and comment text at least 14 sp with compact 11/12 sp labels), touch targets of at least 48 dp, pull-to-refresh on the home lists and repository detail tabs, and a confirmation dialog before deleting a comment.
 - Account-scoped offline cache in a Room database: home lists, repositories, READMEs, directory listings, issues/PRs, comments, releases, branches and tags are kept between launches, revalidated with `If-None-Match` / `If-Modified-Since` (a `304` reuses the stored body without spending GitHub API quota), and served from cache with a "Showing cached content · offline" notice when the network is unavailable. Rate-limit messages include the `X-RateLimit-Reset` time or `Retry-After` seconds. Each entry is capped at 256 KiB and each account scope at 32 MiB (oldest access evicted first); responses are fetched from the network first, so cached screens are a fallback rather than a stale-while-revalidate view, and only the home lists show the offline notice.
 - No WebView, no backend proxy, no telemetry, no credential logging.
 

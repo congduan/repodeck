@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
+### Added
+- Unified Material 3 design tokens in `ui/Theme.kt`: `RepoDeckShapes` (8/12/16/20/28 dp corners) and `RepoDeckTypography` wired into `MaterialTheme`, with body, code, comment and error text at 14 sp or larger and compact 11/12 sp label tiers.
+- Pull-to-refresh on the home lists and on repository detail tab lists using Material 3 `PullToRefreshBox`, wired to `refresh` / `refreshDetail`. The indicator only appears for a pull the user started: it is not triggered by load-more pagination or by switching tabs, and repeated pulls are ignored while a refresh is already running.
+- Delete confirmation dialog for comments: deleting now requires confirming "Delete comment?" before the GitHub delete request is sent.
+- `buildConfig = true`, and the Account footer now reads the app version from `BuildConfig.VERSION_NAME`.
+
+### Changed
+- Replaced scattered corner radii in `RepoDeckApp.kt`, `MarkdownView.kt` and `CodeViewer.kt` with the five Material 3 shape tokens; Markdown card segments derive their radius from `MaterialTheme.shapes.medium` so the background and the border stroke always match.
+- Touch targets: the search field is 48 dp tall with full-size clear/submit `IconButton`s, code copy buttons use the default 48 dp `IconButton` touch target, and clickable rows/cards enforce at least 48 dp height.
+- Home top bar shows the current tab name (Discover / Repos / Stars / Inbox / Account) and drops the brand mark and "GITHUB WORKSPACE" subtitle; Repos, Stars, Inbox and Account no longer render promotional `ScreenHeading` blocks. `ScreenHeading` remains only for issue/PR/release detail titles in a compact `headlineSmall` / `bodyMedium` style.
+- File editor text size is 14 sp (monospace retained).
+
+### Fixed
+- Comment deletion is no longer an immediate irreversible action; the Delete button is disabled while a write is in progress.
+
+### Tests
+- New JVM suite `ThemeTokensTest` asserting the five shape corner sizes and the typography scale (body/label minimums, label hierarchy, headlineSmall, bodyMedium line height).
+
+### Docs
+- README (English and Chinese), `SUPPORT.md`, `docs/ROADMAP.md` and the project website describe the unified shape/type tokens, 48 dp touch targets, pull-to-refresh and comment delete confirmation.
+- This release is REQ-06 part one only; the full-screen file editor, edit/preview toggle, unsaved-exit confirmation, pull-to-refresh on issue/PR/release detail screens and the minimum touch area of inline clickable image badges in Markdown are not included and remain open in the roadmap.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added

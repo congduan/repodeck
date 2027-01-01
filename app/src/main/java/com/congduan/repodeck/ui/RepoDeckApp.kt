@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.congduan.repodeck.BuildConfig
 import com.congduan.repodeck.data.*
 import com.congduan.repodeck.ui.markdown.CodeHighlighter
 import com.congduan.repodeck.ui.markdown.MarkdownCard
@@ -122,7 +123,7 @@ fun RepoDeckApp(vm: DeckViewModel) {
 
 @Composable
 private fun BrandMark(modifier: Modifier = Modifier) {
-    Surface(modifier.size(38.dp), shape = RoundedCornerShape(11.dp),
+    Surface(modifier.size(38.dp), shape = MaterialTheme.shapes.extraSmall,
         color = MaterialTheme.colorScheme.primaryContainer) {
         Box(contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.DashboardCustomize, contentDescription = "RepoDeck",
@@ -136,14 +137,13 @@ private fun HomeHeader(s: DeckState, vm: DeckViewModel) {
     TopAppBar(
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-        title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            BrandMark()
-            Column {
-                Text("RepoDeck", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("GITHUB WORKSPACE", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } },
+        title = {
+            Text(
+                tabs.firstOrNull { it.destination == s.destination }?.title ?: "RepoDeck",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         actions = {
             if (s.destination != Destination.Account) IconButton(onClick = vm::refresh, enabled = !s.loading) {
                 Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
@@ -208,65 +208,68 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
     }
     val needsAccount = s.destination != Destination.Discover && s.account == null
     val context = LocalContext.current
-    LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp, 10.dp, 18.dp, 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            if (s.destination == Destination.Discover) {
+    // refresh() clears the lists before fetching, so the indicator is tied to user-initiated
+    // pulls only and never to load-more pagination.
+    var pullRefreshing by remember(s.destination) { mutableStateOf(false) }
+    LaunchedEffect(s.loading) { if (!s.loading) pullRefreshing = false }
+    PullToRefreshBox(
+        isRefreshing = pullRefreshing && s.loading,
+        onRefresh = {
+            if (!s.loading) {
+                pullRefreshing = true
+                vm.refresh()
+            }
+        },
+        modifier = modifier.fillMaxHeight(),
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 10.dp, 18.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (s.destination == Destination.Discover) item {
                 SearchArea(s, vm)
+            }
+            if (s.offlineNotice) item {
+                OfflineNotice()
+            }
+            if (needsAccount) item {
+                EmptyPanel("Make it yours", "Sign in to access your personal repositories, stars and notifications.",
+                    Icons.Outlined.AccountCircle, "Sign in", { vm.go(Destination.Account) })
             } else {
-                ScreenHeading(when (s.destination) {
-                    Destination.Repositories -> "Your repositories"
-                    Destination.Stars -> "Starred repositories"
-                    else -> "Notifications"
-                }, when (s.destination) {
-                    Destination.Repositories -> "Review your projects and collaborations."
-                    Destination.Stars -> "Your saved library of open source."
-                    else -> "Unread activity from your GitHub workspace."
-                })
-            }
-        }
-        if (s.offlineNotice) item {
-            OfflineNotice()
-        }
-        if (needsAccount) item {
-            EmptyPanel("Make it yours", "Sign in to access your personal repositories, stars and notifications.",
-                Icons.Outlined.AccountCircle, "Sign in", { vm.go(Destination.Account) })
-        } else {
-            if (s.destination == Destination.Inbox) {
-                item { InboxToolbar(s, vm) }
-                s.inboxNotice?.let { notice ->
-                    item { InboxNotice(notice, s.inboxExternalUrl, context, vm::clearInboxNotice) }
-                }
-            }
-            if (s.error != null) item { ErrorPanel(s.error, vm::refresh) }
-            if (s.loading && s.repos.isEmpty() && s.inbox.isEmpty()) item { LoadingPanel() }
-            if (s.destination == Destination.Inbox) {
-                items(s.inbox, key = { it.id }) { inbox ->
-                    InboxCard(inbox, s.inboxBusy, { vm.openNotification(inbox) }, { vm.markRead(inbox) }, { vm.unsubscribe(inbox) })
-                }
-                if (!s.loading && s.error == null && s.inbox.isEmpty()) item {
-                    val message = when (s.inboxFilter) {
-                        InboxFilter.Unread -> "No unread notifications returned by GitHub."
-                        InboxFilter.Participating -> "No notifications where you are participating."
-                        InboxFilter.All -> "No notifications returned by GitHub."
+                if (s.destination == Destination.Inbox) {
+                    item { InboxToolbar(s, vm) }
+                    s.inboxNotice?.let { notice ->
+                        item { InboxNotice(notice, s.inboxExternalUrl, context, vm::clearInboxNotice) }
                     }
-                    EmptyPanel("You're caught up", message, Icons.Outlined.NotificationsNone)
                 }
-            } else {
-                items(s.repos, key = { it.id }) { repo -> RepoCard(repo) { vm.openRepo(repo) } }
-                if (!s.loading && s.error == null && s.repos.isEmpty()) item {
-                    EmptyPanel("No repositories", "Try a different search or refresh the list.", Icons.Outlined.FolderOpen)
+                if (s.error != null) item { ErrorPanel(s.error, vm::refresh) }
+                if (s.loading && s.repos.isEmpty() && s.inbox.isEmpty()) item { LoadingPanel() }
+                if (s.destination == Destination.Inbox) {
+                    items(s.inbox, key = { it.id }) { inbox ->
+                        InboxCard(inbox, s.inboxBusy, { vm.openNotification(inbox) }, { vm.markRead(inbox) }, { vm.unsubscribe(inbox) })
+                    }
+                    if (!s.loading && s.error == null && s.inbox.isEmpty()) item {
+                        val message = when (s.inboxFilter) {
+                            InboxFilter.Unread -> "No unread notifications returned by GitHub."
+                            InboxFilter.Participating -> "No notifications where you are participating."
+                            InboxFilter.All -> "No notifications returned by GitHub."
+                        }
+                        EmptyPanel("You're caught up", message, Icons.Outlined.NotificationsNone)
+                    }
+                } else {
+                    items(s.repos, key = { it.id }) { repo -> RepoCard(repo) { vm.openRepo(repo) } }
+                    if (!s.loading && s.error == null && s.repos.isEmpty()) item {
+                        EmptyPanel("No repositories", "Try a different search or refresh the list.", Icons.Outlined.FolderOpen)
+                    }
                 }
+                if (s.hasNext || (s.loading && (s.repos.isNotEmpty() || s.inbox.isNotEmpty())))
+                    item { MoreButton(s.loading, vm::loadMore) }
             }
-            if (s.hasNext || (s.loading && (s.repos.isNotEmpty() || s.inbox.isNotEmpty())))
-                item { MoreButton(s.loading, vm::loadMore) }
         }
     }
 }
 
 @Composable
 private fun OfflineNotice() {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
         Text("Showing cached content · offline",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -279,10 +282,10 @@ private fun SearchArea(s: DeckState, vm: DeckViewModel) {
     var input by remember(s.query) { mutableStateOf(s.query) }
     val focus = LocalFocusManager.current
     val submit = { focus.clearFocus(); vm.search(input) }
-    Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface,
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -297,10 +300,10 @@ private fun SearchArea(s: DeckState, vm: DeckViewModel) {
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
                     modifier = Modifier.fillMaxWidth())
             }
-            if (input.isNotEmpty()) IconButton(onClick = { input = "" }, modifier = Modifier.size(30.dp)) {
+            if (input.isNotEmpty()) IconButton(onClick = { input = "" }) {
                 Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(17.dp))
             }
-            IconButton(onClick = { submit() }, modifier = Modifier.size(30.dp)) {
+            IconButton(onClick = { submit() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Search", modifier = Modifier.size(19.dp))
             }
         }
@@ -319,15 +322,17 @@ private fun SearchArea(s: DeckState, vm: DeckViewModel) {
 
 @Composable
 private fun ScreenHeading(title: String, description: String) {
-    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(description, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun RepoCard(repo: Repo, onClick: () -> Unit) {
-    Card(onClick = onClick, shape = RoundedCornerShape(21.dp),
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -391,7 +396,7 @@ private fun Stat(icon: ImageVector, value: String, description: String) {
 
 @Composable
 private fun BadgeTag(label: String) {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.extraSmall) {
         Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
     }
@@ -431,7 +436,7 @@ private fun InboxNotice(
     context: android.content.Context,
     onDismiss: () -> Unit,
 ) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(notice, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -454,7 +459,8 @@ private fun InboxCard(
     onMarkRead: () -> Unit,
     onUnsubscribe: () -> Unit,
 ) {
-    Card(onClick = onClick, shape = RoundedCornerShape(18.dp),
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth()) {
@@ -533,10 +539,9 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
     }
     LazyColumn(modifier.fillMaxHeight(), contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { ScreenHeading("Your workspace", "Connect your GitHub account securely.") }
         if (account != null) {
             item {
-                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Avatar(account, 66)
@@ -577,7 +582,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 caption = "Tokens stay encrypted on this device. Switching replaces the active session and clears loaded content.",
                 onSwitch = vm::switchAccount, onRemove = { removeTarget = it }, onAdd = { addOpen = !addOpen }) }
             if (addOpen) item {
-                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Add another account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("Paste a personal access token for another GitHub account. It becomes the active account once it connects; your existing accounts stay saved.")
@@ -602,7 +607,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                     onSwitch = vm::switchAccount, onRemove = { removeTarget = it })
             }
             item {
-                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Use a personal access token", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("GitHub does not accept account passwords for app sign-in. Paste a personal access token instead — public browsing works without an account.")
@@ -625,7 +630,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
             }
         }
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     Column {
@@ -636,7 +641,7 @@ private fun AccountScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 }
             }
         }
-        item { Text("RepoDeck · 0.5.1 developer preview\nIndependent open-source client, not affiliated with GitHub.",
+        item { Text("RepoDeck · ${BuildConfig.VERSION_NAME} developer preview\nIndependent open-source client, not affiliated with GitHub.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -664,7 +669,7 @@ private fun AccountsCard(
     onAdd: (() -> Unit)? = null,
 ) {
     val busy = authenticating || switching
-    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Accounts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -718,7 +723,7 @@ private fun ProfileMetric(n: Int, label: String) {
 @Composable
 private fun EmptyPanel(title: String, message: String, icon: ImageVector,
     action: String? = null, onAction: (() -> Unit)? = null) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
@@ -741,7 +746,7 @@ private fun LoadingPanel() {
 
 @Composable
 private fun ErrorPanel(message: String, retry: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
             TextButton(onClick = retry) { Text("Retry") }
@@ -768,6 +773,9 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     val openLink: (String) -> Unit = { url ->
         if (!vm.openInternalLink(url)) openExternal(context, url)
     }
+    // Only user-initiated pulls show the indicator; tab switches and pagination also set loading.
+    var tabRefreshing by remember(d.repo.id) { mutableStateOf(false) }
+    LaunchedEffect(d.loading) { if (!d.loading) tabRefreshing = false }
 
     if (d.selectedWork != null || d.selectedRelease != null) {
         val work = d.selectedWork
@@ -833,7 +841,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 }
                 if (d.commentsNext) item { MoreButton(d.commentsLoading) { vm.loadComments(work.number, append = true) } }
                 if (signedIn) item {
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp),
+                    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(value = commentText, onValueChange = { commentText = it },
@@ -934,6 +942,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 listState = listState,
                 segmentGap = DetailItemGap,
             )
+            PullToRefreshBox(
+                isRefreshing = tabRefreshing && d.loading,
+                onRefresh = {
+                    if (!d.loading) {
+                        tabRefreshing = true
+                        vm.refreshDetail()
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(18.dp, 12.dp, 18.dp, 24.dp),
                 verticalArrangement = Arrangement.spacedBy(DetailItemGap)) {
             if (d.error != null) item { ErrorPanel(d.error, vm::refreshDetail) }
@@ -1050,7 +1068,9 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     if (d.loading && d.releases.isEmpty()) item { LoadingPanel() }
                     items(d.releases, key = { it.id }) { r ->
                         Card(onClick = { vm.showRelease(r) },
-                            shape = RoundedCornerShape(17.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                     Icon(Icons.Outlined.NewReleases, null, tint = MaterialTheme.colorScheme.primary)
@@ -1071,6 +1091,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 }
             }
             }
+            }
         }
     }
 }
@@ -1086,7 +1107,17 @@ private fun CommentCard(
     imageBase: String? = null,
     onLinkClick: ((String) -> Unit)? = null,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp),
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete comment?") },
+        text = { Text("This permanently deletes the comment on GitHub and cannot be undone.") },
+        confirmButton = {
+            TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1101,7 +1132,7 @@ private fun CommentCard(
                 linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
             if (mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
-                TextButton(onClick = onDelete, enabled = !busy) { Text("Delete") }
+                TextButton(onClick = { confirmDelete = true }, enabled = !busy) { Text("Delete") }
             }
         }
     }
@@ -1202,7 +1233,7 @@ private fun RefPickerDialog(d: DetailState, vm: DeckViewModel) {
 
 @Composable
 private fun RefRow(name: String, kind: RefKind, selected: Boolean, default: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(12.dp),
+    Surface(onClick = onClick, shape = MaterialTheme.shapes.small,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1241,7 +1272,7 @@ private fun FileEditDialog(
                     singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Content") },
                     enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
-                    textStyle = TextStyle(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontSize = 13.sp))
+                    textStyle = TextStyle(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontSize = 14.sp))
                 Text(branchHint, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1258,7 +1289,7 @@ private fun FileEditDialog(
 @Composable
 private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewModel) {
     val r = d.repo
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(25.dp),
+    Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(21.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1303,8 +1334,8 @@ private fun RepositoryOverview(d: DetailState, signedIn: Boolean, vm: DeckViewMo
 
 @Composable
 private fun ContentRow(entry: ContentEntry, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(13.dp)) {
-        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically,
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.small) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(13.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(if (entry.type == "dir") Icons.Outlined.FolderOpen else Icons.AutoMirrored.Outlined.InsertDriveFile,
                 contentDescription = entry.type, tint = MaterialTheme.colorScheme.primary)
@@ -1320,7 +1351,8 @@ private fun sizeLabel(bytes: Long): String =
 
 @Composable
 private fun WorkCard(item: WorkItem, pull: Boolean, onClick: () -> Unit) {
-    Card(onClick = onClick, shape = RoundedCornerShape(17.dp),
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),

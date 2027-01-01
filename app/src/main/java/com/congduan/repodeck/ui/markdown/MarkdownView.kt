@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -306,7 +307,11 @@ private fun MarkdownSegment(
         Box(modifier.fillMaxWidth()) { content() }
         return
     }
-    val radius = 17.dp
+    // Derive the segment radius from the medium shape token so background and stroke match.
+    val density = LocalDensity.current
+    val radius = with(density) {
+        MaterialTheme.shapes.medium.topStart.toPx(Size(0f, 0f), density).toDp()
+    }
     val shape = RoundedCornerShape(
         topStart = if (segment.roundedTop) radius else 0.dp,
         topEnd = if (segment.roundedTop) radius else 0.dp,
@@ -404,7 +409,7 @@ fun MarkdownCard(
     Surface(
         modifier = modifier,
         color = if (compact) Color.Transparent else scheme.surface,
-        shape = RoundedCornerShape(17.dp),
+        shape = MaterialTheme.shapes.medium,
         border = if (compact) null else BorderStroke(1.dp, scheme.outlineVariant),
     ) {
         SelectionContainer {
@@ -467,7 +472,7 @@ private fun BlockView(block: MdBlock) {
         )
 
         is MdBlock.CodeBlock -> Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                 .background(scheme.surfaceVariant).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -495,7 +500,6 @@ private fun BlockView(block: MdBlock) {
                             clipboard.setText(AnnotatedString(block.code))
                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(32.dp),
                     ) {
                         Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy code",
                             modifier = Modifier.size(17.dp), tint = scheme.onSurfaceVariant)
@@ -537,7 +541,7 @@ private fun BlockView(block: MdBlock) {
         is MdBlock.Table -> {
             val widths = tableWidths(block)
             Column(
-                Modifier.clip(RoundedCornerShape(10.dp))
+                Modifier.clip(MaterialTheme.shapes.extraSmall)
                     .horizontalScroll(rememberScrollState()),
             ) {
                 Row(Modifier.background(scheme.surfaceVariant)) {
@@ -641,7 +645,7 @@ private fun MarkdownImage(image: MdImage) {
     val badge = intrinsic != null && ratio != null && intrinsic.height <= 140f && ratio >= 2.2f
     val target = image.link
     val base = Modifier
-        .clip(RoundedCornerShape(6.dp))
+        .clip(MaterialTheme.shapes.extraSmall)
         .then(if (target != null) Modifier.clickable {
             if (handler != null) handler(target) else uriHandler.openUri(target)
         } else Modifier)
