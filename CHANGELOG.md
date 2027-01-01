@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-02
+
+### Added
+- Pull-to-refresh on Issue, pull request and Release detail screens. `DeckViewModel.refreshSelected()` reloads the selected work item (preserving its pull request marker and updating the matching list entry), comments page 1 and, for pull requests, the pull request context; for a Release it reloads the selected release and updates the matching list entry. The indicator stays active until every loader finishes and failures are reported in `writeError` while loaded content stays visible: a failed PR refresh keeps already-loaded pull request context (info, reviews, review comments and timeline) instead of clearing it, and refresh results are skipped if a write completed while the refresh was in flight so stale responses cannot overwrite successful writes. A dedicated `selectionJob` is cancelled on navigation, tab changes, account switches and sign-out. A comment posted while a refresh is in flight is merged by ID so the comment list never shows duplicate entries.
+- Minimum 48 dp touch area for clickable inline Markdown image badges: linked badges render inside a centered 48 dp wrapper with the image kept at 28 dp and its aspect ratio, and clickable error placeholders are at least 48 dp tall and wide. Unlinked badges and regular images keep their existing rendering.
+
+### Changed
+- Inline badge detection in `MarkdownView.kt` is extracted into the pure helper `markdownBadgeHeight(width, height)` with `MARKDOWN_BADGE_HEIGHT_DP` and `MARKDOWN_BADGE_MIN_TOUCH_DP` constants.
+- `DetailState` adds `selectionRefreshing`; selection state resets on back, tab/state changes, `showWork`, `showRelease` and detail snapshots.
+
+### Tests
+- `DeckViewModelTest` gains 7 JVM cases: pull request selection refresh reloads work, comments and all pull context endpoints with the auth header; ordinary issues never request pull endpoints; release refresh updates the selected release; a failed refresh records `writeError`, clears the refreshing flag and keeps previously loaded content; a partial pull request refresh failure keeps the previously loaded pull context; a completed write during an in-flight refresh is not overwritten by stale refresh results; and a comment posted while a refresh is in flight is merged by ID without duplicate entries.
+- New JVM suite `MarkdownBadgeTest` (3 cases): badge helper dimensions for wide-short images, non-badge square/tall/zero inputs, and badge height versus the 48 dp minimum touch target.
+
+### Docs
+- README (English and Chinese), `docs/ROADMAP.md` (REQ-06 marked complete) and the project website describe detail-screen pull-to-refresh and the 48 dp image-badge touch target.
+
 ## [0.13.0] - 2027-01-02
 
 ### Added

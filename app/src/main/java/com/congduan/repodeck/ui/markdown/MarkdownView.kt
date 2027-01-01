@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -96,6 +97,17 @@ internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<((String) -> Un
 private val LocalAnchorTargets = staticCompositionLocalOf<MutableMap<String, BringIntoViewRequester>> { mutableMapOf() }
 
 private val nextCardId = AtomicInteger(0)
+
+internal const val MARKDOWN_BADGE_HEIGHT_DP = 28f
+internal const val MARKDOWN_BADGE_MIN_TOUCH_DP = 48f
+
+/** Returns the rendered badge height for a wide, short image, or null for a regular image. */
+internal fun markdownBadgeHeight(width: Float, height: Float): Float? =
+    if (width > 0f && height > 0f && height <= 140f && width / height >= 2.2f) {
+        MARKDOWN_BADGE_HEIGHT_DP
+    } else {
+        null
+    }
 
 /** One card-shaped slice of a lazy Markdown card; only the outer edges are rounded. */
 internal data class CardSegment(val roundedTop: Boolean, val roundedBottom: Boolean)
@@ -642,17 +654,30 @@ private fun MarkdownImage(image: MdImage) {
     } else {
         null
     }
-    val badge = intrinsic != null && ratio != null && intrinsic.height <= 140f && ratio >= 2.2f
+    val badgeHeight = intrinsic?.let { markdownBadgeHeight(it.width, it.height) }
     val target = image.link
+    val openLink: (() -> Unit)? = target?.let { link ->
+        { if (handler != null) handler(link) else uriHandler.openUri(link) }
+    }
+    val shape = MaterialTheme.shapes.extraSmall
     val base = Modifier
-        .clip(MaterialTheme.shapes.extraSmall)
-        .then(if (target != null) Modifier.clickable {
-            if (handler != null) handler(target) else uriHandler.openUri(target)
-        } else Modifier)
+        .clip(shape)
+        .then(if (openLink != null) Modifier.clickable(onClick = openLink) else Modifier)
 
     when {
         state is AsyncImagePainter.State.Error -> Box(
-            base.background(MaterialTheme.colorScheme.surfaceVariant)
+            base
+                .then(
+                    if (openLink != null) {
+                        Modifier.sizeIn(
+                            minWidth = MARKDOWN_BADGE_MIN_TOUCH_DP.dp,
+                            minHeight = MARKDOWN_BADGE_MIN_TOUCH_DP.dp,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             Text(
@@ -662,12 +687,34 @@ private fun MarkdownImage(image: MdImage) {
             )
         }
 
-        badge -> Image(
-            painter = painter,
-            contentDescription = image.alt,
-            contentScale = ContentScale.Fit,
-            modifier = base.height(28.dp).aspectRatio(ratio!!),
-        )
+        badgeHeight != null && ratio != null -> {
+            if (openLink != null) {
+                Box(
+                    modifier = Modifier
+                        .sizeIn(
+                            minWidth = MARKDOWN_BADGE_MIN_TOUCH_DP.dp,
+                            minHeight = MARKDOWN_BADGE_MIN_TOUCH_DP.dp,
+                        )
+                        .clip(shape)
+                        .clickable(onClick = openLink),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painter,
+                        contentDescription = image.alt,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.clip(shape).height(badgeHeight.dp).aspectRatio(ratio),
+                    )
+                }
+            } else {
+                Image(
+                    painter = painter,
+                    contentDescription = image.alt,
+                    contentScale = ContentScale.Fit,
+                    modifier = base.height(badgeHeight.dp).aspectRatio(ratio),
+                )
+            }
+        }
 
         ratio != null -> Image(
             painter = painter,

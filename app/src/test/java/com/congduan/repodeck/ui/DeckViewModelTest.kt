@@ -976,4 +976,351 @@ class DeckViewModelTest {
         assertEquals("closed", d.selectedWork?.state)
         assertEquals("Closed", pullRequestStatusLabel(d.pullInfo!!))
     }
+
+    @Test
+    fun refreshSelectedReloadsPullRequestWorkCommentsAndContext() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.commentsLoading && !d.pullContextLoading &&
+                d.pullInfo != null && d.pullReviews.isNotEmpty() &&
+                d.reviewComments.isNotEmpty() && d.timeline.isNotEmpty()
+        }
+        val before = requests.size
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        val required = listOf(
+            "/repos/demo/sample/issues/7",
+            "/repos/demo/sample/issues/7/comments",
+            "/repos/demo/sample/pulls/7",
+            "/repos/demo/sample/pulls/7/reviews",
+            "/repos/demo/sample/pulls/7/comments",
+            "/repos/demo/sample/issues/7/timeline",
+        )
+        awaitUntil("selected pull refreshed") {
+            val d = vm.state.value.detail
+            val fresh = requests.drop(before)
+            d?.selectionRefreshing == false && !d.commentsLoading && !d.pullContextLoading &&
+                required.all { path -> fresh.any { it.path == path && it.method == "GET" } }
+        }
+        val fresh = requests.drop(before)
+        required.forEach { path ->
+            assertEquals("expected one refresh request for $path", 1, fresh.count { it.path == path })
+            assertTrue("missing auth for $path", fresh.any { it.path == path && it.auth == "Bearer tok-alice" })
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.writeError)
+        assertEquals("feature/x", d.pullInfo?.head?.ref)
+        assertEquals("carol", d.pullReviews.single().user?.login)
+        assertEquals("dave", d.reviewComments.single().user?.login)
+    }
+
+    @Test
+    fun refreshSelectedOrdinaryIssueSkipsPullEndpoints() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("issue comments requested") {
+            requests.any { it.path == "/repos/demo/sample/issues/8/comments" } &&
+                vm.state.value.detail?.commentsLoading == false
+        }
+        val before = requests.size
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("selected issue refreshed") {
+            val d = vm.state.value.detail
+            val fresh = requests.drop(before)
+            d?.selectionRefreshing == false && !d.commentsLoading &&
+                fresh.any { it.path == "/repos/demo/sample/issues/8" } &&
+                fresh.any { it.path == "/repos/demo/sample/issues/8/comments" }
+        }
+        val fresh = requests.drop(before)
+        assertEquals(1, fresh.count { it.path == "/repos/demo/sample/issues/8" && it.method == "GET" })
+        assertEquals(1, fresh.count { it.path == "/repos/demo/sample/issues/8/comments" && it.method == "GET" })
+        assertTrue(fresh.filter { it.path.startsWith("/repos/demo/sample/issues/8") }
+            .all { it.auth == "Bearer tok-alice" })
+        assertTrue(requests.none { it.path.startsWith("/repos/demo/sample/pulls/8") })
+        assertNull(vm.state.value.detail?.writeError)
+    }
+
+    @Test
+    fun refreshSelectedReloadsSelectedRelease() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/releases"] = {
+            json("""[{"id":5,"tag_name":"v1.0.0","name":"First","body":"old body","prerelease":false,"html_url":"https://github.com/demo/sample/releases/tag/v1.0.0","published_at":"2027-01-01T00:00:00Z"}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Releases)
+        awaitUntil("release list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Releases && d.releases.any { it.id == 5L } && !d.loading
+        }
+        vm.showRelease(vm.state.value.detail!!.releases.single())
+        handlers["/repos/demo/sample/releases/5"] = {
+            json("""{"id":5,"tag_name":"v1.0.0","name":"First","body":"new body","prerelease":false,"html_url":"https://github.com/demo/sample/releases/tag/v1.0.0","published_at":"2027-01-01T00:00:00Z"}""")
+        }
+        val before = requests.size
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("selected release refreshed") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && d?.selectedRelease?.body == "new body"
+        }
+        val d = vm.state.value.detail!!
+        assertEquals("new body", d.selectedRelease?.body)
+        assertEquals("new body", d.releases.single { it.id == 5L }.body)
+        assertNull(d.writeError)
+        assertTrue(requests.drop(before).any {
+            it.path == "/repos/demo/sample/releases/5" && it.method == "GET" && it.auth == "Bearer tok-alice"
+        })
+    }
+
+    @Test
+    fun refreshSelectedFailureShowsErrorAndKeepsContent() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/issues/7/comments"] = {
+            json("""[{"id":9,"body":"old comment","user":{"login":"eve"}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.commentsLoading && !d.pullContextLoading &&
+                d.comments.map { it.id } == listOf(9L) && d.pullInfo != null
+        }
+        handlers["/repos/demo/sample/issues/7"] = { json("""{"message":"boom"}""", 500) }
+        handlers["/repos/demo/sample/issues/7/comments"] = { json("""{"message":"boom"}""", 500) }
+        val before = requests.size
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("selected refresh failed") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && d?.writeError != null && !d.commentsLoading && !d.pullContextLoading
+        }
+        val d = vm.state.value.detail!!
+        assertTrue(d.writeError != null)
+        assertEquals(7, d.selectedWork?.number)
+        assertEquals("Fix bug", d.selectedWork?.title)
+        assertEquals(listOf(9L), d.comments.map { it.id })
+        assertEquals("old comment", d.comments.single().body)
+        val fresh = requests.drop(before)
+        assertTrue(fresh.any { it.path == "/repos/demo/sample/issues/7" })
+        assertTrue(fresh.any { it.path == "/repos/demo/sample/issues/7/comments" })
+    }
+
+    @Test
+    fun refreshSelectedPreservesPullContextOnPartialFailure() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.commentsLoading && !d.pullContextLoading &&
+                d.pullInfo != null && d.pullReviews.isNotEmpty() &&
+                d.reviewComments.isNotEmpty() && d.timeline.isNotEmpty()
+        }
+        val before = vm.state.value.detail!!
+        handlers["/repos/demo/sample/pulls/7"] = { json("""{"message":"boom"}""", 500) }
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("partial refresh failure recorded") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && !d.commentsLoading && !d.pullContextLoading &&
+                d?.writeError != null && d?.pullContextError != null
+        }
+        val d = vm.state.value.detail!!
+        assertTrue(d.writeError != null)
+        assertTrue(d.pullContextError != null)
+        assertFalse(d.selectionRefreshing)
+        assertEquals("feature/x", d.pullInfo?.head?.ref)
+        assertEquals(before.pullInfo, d.pullInfo)
+        assertEquals(before.pullReviews.map { it.id }, d.pullReviews.map { it.id })
+        assertEquals(before.reviewComments.map { it.id }, d.reviewComments.map { it.id })
+        assertEquals(before.timeline.map { it.event }, d.timeline.map { it.event })
+        assertTrue(d.pullReviews.isNotEmpty())
+        assertTrue(d.reviewComments.isNotEmpty())
+        assertTrue(d.timeline.isNotEmpty())
+    }
+
+    @Test
+    fun refreshSelectedDoesNotOverwriteCompletedWrite() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.commentsLoading && !d.pullContextLoading &&
+                d.selectedWork?.state == "open"
+        }
+        val getStarted = CountDownLatch(1)
+        val releaseGet = CountDownLatch(1)
+        handlers["/repos/demo/sample/issues/7"] = { request ->
+            if (request.method == "PATCH") {
+                json("""{"id":100,"number":7,"title":"Fix bug","state":"closed","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}""")
+            } else {
+                getStarted.countDown()
+                try {
+                    assertTrue("issues GET not released", releaseGet.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseGet.countDown()
+                }
+                json("""{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}""")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/7"] = { request ->
+            if (request.method == "PATCH") {
+                json("""{"id":100,"number":7,"title":"Fix bug","state":"closed","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}""")
+            } else {
+                val state = if (vm.state.value.detail?.selectedWork?.state == "closed") "closed" else "open"
+                json("""{"number":7,"state":"$state","merged":false,"draft":false,"head":{"ref":"feature/x"},"base":{"ref":"main"},"additions":5,"deletions":2,"changed_files":3}""")
+            }
+        }
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("refresh work GET started") { getStarted.count == 0L }
+        vm.setWorkState(7, true, "closed")
+        awaitUntil("write completed") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.state == "closed" && !d.writeBusy
+        }
+        releaseGet.countDown()
+        awaitUntil("refresh finished") { vm.state.value.detail?.selectionRefreshing == false }
+        val d = vm.state.value.detail!!
+        assertEquals("closed", d.selectedWork?.state)
+        assertEquals("closed", d.work.single { it.number == 7 }.state)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun refreshSelectedDoesNotDuplicateConcurrentlyPostedComment() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val issueJson = """{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}"""
+        handlers["/repos/demo/sample/issues"] = { json("[$issueJson]") }
+        handlers["/repos/demo/sample/issues/8"] = { json(issueJson) }
+        val postStarted = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        handlers["/repos/demo/sample/issues/8/comments"] = { request ->
+            if (request.method == "POST") {
+                postStarted.countDown()
+                try {
+                    assertTrue("comment POST not released", releasePost.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releasePost.countDown()
+                }
+                json("""{"id":999,"body":"posted","user":{"login":"alice"}}""")
+            } else if (postStarted.count == 0L) {
+                json("""[{"id":7,"body":"existing","user":{"login":"eve"}},{"id":999,"body":"from refresh","user":{"login":"alice"}}]""")
+            } else {
+                json("""[{"id":7,"body":"existing","user":{"login":"eve"}}]""")
+            }
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("initial comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading && d.comments.map { it.id } == listOf(7L)
+        }
+        vm.postComment(8, "posted")
+        awaitUntil("comment POST started") { postStarted.count == 0L }
+        vm.refreshSelected()
+        awaitUntil("refresh loaded concurrently posted comment") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && !d.commentsLoading && d.comments.any { it.id == 999L }
+        }
+        releasePost.countDown()
+        awaitUntil("comment write finished") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d?.writeNotice == "Comment posted"
+        }
+        val comments = vm.state.value.detail!!.comments
+        assertEquals(1, comments.count { it.id == 999L })
+        assertEquals(comments.size, comments.map { it.id }.distinct().size)
+        assertEquals("posted", comments.single { it.id == 999L }.body)
+        assertTrue(comments.any { it.id == 7L && it.body == "existing" })
+    }
 }

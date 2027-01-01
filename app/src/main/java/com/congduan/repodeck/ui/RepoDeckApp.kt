@@ -800,7 +800,12 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
             segmentGap = WorkItemGap,
         )
         val isPull = work != null && (work.pullRequest != null || d.tab == DetailTab.Pulls)
-        LazyColumn(modifier.fillMaxHeight(), state = workListState, contentPadding = PaddingValues(18.dp),
+        PullToRefreshBox(
+            isRefreshing = d.selectionRefreshing,
+            onRefresh = { vm.refreshSelected() },
+            modifier = modifier.fillMaxHeight(),
+        ) {
+        LazyColumn(Modifier.fillMaxSize(), state = workListState, contentPadding = PaddingValues(18.dp),
             verticalArrangement = Arrangement.spacedBy(WorkItemGap)) {
             item {
                 ScreenHeading(work?.title ?: release?.name ?: release?.tagName.orEmpty(),
@@ -909,6 +914,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
         }
         return
     }
