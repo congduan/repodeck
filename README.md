@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Requirements](docs/REQUIREMENTS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.12.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.13.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -20,7 +20,7 @@
 - Browse personal repositories, starred repositories and notification threads after signing in; tap a notification to jump straight to its Issue, pull request or Release detail, mark threads read, mark all read, unsubscribe, and filter by Unread / Participating / All.
 - Repository overview with native Markdown rendering — headings, emphasis, lists, task lists, tables, blockquotes, code blocks, links and images — plus directory browsing and small UTF-8 source files at any branch or tag; swipe or tap between Overview, Code, Issues, PRs and Releases; searchable Issue/PR lists with open/closed filters; release history.
 - Native syntax highlighting for fenced code blocks and source files (Kotlin, Java, Python, JavaScript/TypeScript, JSON, YAML, HTML/XML, CSS, SQL, Go, Rust, C-family, Shell and more) with light and dark palettes; unknown languages stay plain text. Source files render line by line in a lazy list with highlighting computed off the main thread, and both source files and fenced code blocks have a copy button.
-- Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the selected branch (contents API); tags are read-only.
+- Editing: change issue/PR title, body and open/closed state; read, post, edit and delete your own comments; edit the README or any small UTF-8 file and commit directly to the selected branch (contents API); tags are read-only. README and file edits open in a full-screen editor with an Edit / Preview toggle (rendered Markdown, or syntax-highlighted code for source files) and a confirmation before discarding uncommitted changes, including when a preview link would navigate away.
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
 - Pull request detail adds a read-only discussion context: branch flow `head → base`, status (Merged / Open / Closed / Draft), `+additions −deletions · N files`, review summary cards with state badges and optional Markdown bodies, inline review comments with a last-six-line monospace `diff_hunk` preview and "Load more" pagination, and a key-event timeline from the first page (up to 100 events). Signed-in users can quote a comment into the comment box as a `> ` block. Reactions are not supported yet, and starting or submitting a review is not available.
 - Sign in with one or more GitHub accounts using personal access tokens stored in an Android Keystore AES/GCM-encrypted vault; switch accounts from the Account screen; explicit star/unstar operations verified against the server.

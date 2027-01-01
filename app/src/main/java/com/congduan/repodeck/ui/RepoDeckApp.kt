@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -44,7 +43,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.BuildConfig
@@ -766,10 +764,11 @@ private fun MoreButton(loading: Boolean, onClick: () -> Unit) {
 private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modifier: Modifier) {
     val context = LocalContext.current
     val signedIn = account != null
-    var readmeEdit by remember { mutableStateOf(false) }
-    var fileEdit by remember { mutableStateOf(false) }
+    var readmeEdit by remember(d.repo.id) { mutableStateOf(false) }
+    var fileEdit by remember(d.repo.id) { mutableStateOf(false) }
     val (linkBase, imageBase) = LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, null)
     val (readmeLinkBase, readmeImageBase) = LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, d.readmePath)
+    val (editLinkBase, editImageBase) = LinkPolicy.repositoryDocBases(d.repo.fullName, d.displayRef, d.file?.path)
     val openLink: (String) -> Unit = { url ->
         if (!vm.openInternalLink(url)) openExternal(context, url)
     }
@@ -914,16 +913,30 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         return
     }
 
-    if (readmeEdit && d.readme != null) FileEditDialog(
-        title = "Edit README", initial = d.readme.orEmpty(), mono = false, busy = d.writeBusy,
+    if (readmeEdit && d.readme != null) FileEditorScreen(
+        title = "Edit README",
+        path = d.readmePath ?: "README.md",
+        initial = d.readme.orEmpty(),
+        mono = false,
+        busy = d.writeBusy,
         placeholderMessage = "Update ${d.readmePath ?: "README.md"}",
         branchHint = "Commits directly to GitHub on ${d.displayRef}.",
+        linkBase = readmeLinkBase,
+        imageBase = readmeImageBase,
+        onLinkClick = openLink,
         onDismiss = { readmeEdit = false },
         onSave = { content, message -> readmeEdit = false; vm.saveReadme(content, message) })
-    if (fileEdit && d.fileText != null) FileEditDialog(
-        title = "Edit ${d.file?.name ?: "file"}", initial = d.fileText.orEmpty(), mono = true, busy = d.writeBusy,
+    if (fileEdit && d.fileText != null) FileEditorScreen(
+        title = "Edit ${d.file?.name ?: "file"}",
+        path = d.file?.path,
+        initial = d.fileText.orEmpty(),
+        mono = true,
+        busy = d.writeBusy,
         placeholderMessage = "Update ${d.file?.path.orEmpty()}",
         branchHint = "Commits directly to GitHub on ${d.displayRef}.",
+        linkBase = editLinkBase,
+        imageBase = editImageBase,
+        onLinkClick = openLink,
         onDismiss = { fileEdit = false },
         onSave = { content, message -> fileEdit = false; vm.saveFile(content, message) })
     if (d.refsOpen) RefPickerDialog(d, vm)
@@ -1402,44 +1415,6 @@ private fun RefRow(name: String, kind: RefKind, selected: Boolean, default: Bool
             if (selected) Icon(Icons.Outlined.Check, contentDescription = "Selected")
         }
     }
-}
-
-@Composable
-private fun FileEditDialog(
-    title: String,
-    initial: String,
-    mono: Boolean,
-    busy: Boolean,
-    placeholderMessage: String,
-    branchHint: String,
-    onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
-) {
-    var text by remember { mutableStateOf(initial) }
-    var message by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(title) },
-        text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = message, onValueChange = { message = it },
-                    label = { Text("Commit message") }, placeholder = { Text(placeholderMessage) },
-                    singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Content") },
-                    enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
-                    textStyle = TextStyle(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontSize = 14.sp))
-                Text(branchHint, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(text, message) }, enabled = !busy && text.isNotBlank() && text != initial) {
-                Text("Commit")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
-    )
 }
 
 @Composable

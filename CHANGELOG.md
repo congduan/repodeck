@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-02
+
+### Added
+- Full-screen README and file editor replacing the fixed-height edit dialog: the edit page fills the screen (usable while the software keyboard is up) and provides an Edit / Preview toggle. Preview renders Markdown natively for `.md` / `.markdown` files and shows source files in the syntax-highlighted, line-numbered code card.
+- Unsaved-change confirmation: leaving the editor (Back arrow, system back, or a link clicked in the preview) asks "Discard changes?" before dropping uncommitted edits; "Keep editing" stays in the editor. Confirming a preview link clears the editor and navigates to the link target.
+- The editor top bar shows the file title and one Commit action, enabled only when the content is non-blank and differs from the loaded file, with a progress indicator while the commit is in flight.
+
+### Changed
+- Commit and preview rules are pure helpers (`filePreviewKind`, `hasUnsavedFileChanges`, `canCommitFile`) in `FileEditor.kt`; the old `FileEditDialog` is removed.
+- Editor hint text (commit branch hint and the empty-preview message) uses body typography (at least 14 sp) instead of compact labels.
+- Editor state is keyed by repository, and a preview link closes the editor before navigating, so the editor cannot reopen over another repository's file.
+
+### Tests
+- New JVM suite `FileEditTest` (4 cases): preview kind for Markdown vs code paths (case-insensitive, `.mdx` excluded), unsaved-change detection including whitespace-only edits, and commit enablement (busy, unchanged, blank content, empty commit message, empty initial content).
+
+### Docs
+- README (English and Chinese), `docs/ROADMAP.md` (REQ-06 part two, left unchecked for the remaining items) and the project website describe the full-screen editor, Edit / Preview toggle and discard confirmation.
+- This release is REQ-06 part two only; pull-to-refresh on issue/PR/release detail screens and the minimum touch area of inline clickable image badges in Markdown remain open in the roadmap.
+
 ## [0.12.0] - 2027-01-01
 
 ### Added
