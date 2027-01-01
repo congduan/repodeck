@@ -164,7 +164,7 @@
 <main id="top">
   <div class="wrap">
     <section class="hero" style="padding-top:56px">
-      <span class="eyebrow">v0.9.0 · Developer preview</span>
+      <span class="eyebrow">v0.10.0 · Developer preview</span>
       <h1>A native Android<br>workspace for <span>GitHub</span></h1>
       <p class="lede">Built with Kotlin, Jetpack Compose and Material 3. No WebView, no intermediary backend, no analytics — your token goes only to the GitHub REST API.</p>
       <div class="cta">
@@ -191,6 +191,7 @@
         <div class="card"><div class="ico">◉</div><h3>Issues &amp; PRs</h3><p>Searchable lists with open/closed filters and readable descriptions. Unsupported actions hand off to GitHub.</p></div>
         <div class="card"><div class="ico">✉</div><h3>Inbox</h3><p>Notification threads that deep-link to the matching issue, pull request or release detail, with mark read, mark all read, unsubscribe and Unread / Participating / All filters.</p></div>
         <div class="card"><div class="ico">⚿</div><h3>Keystore storage</h3><p>Your personal access tokens are encrypted at rest with an Android Keystore AES/GCM key; switch between saved accounts from the Account screen.</p></div>
+        <div class="card"><div class="ico">⇄</div><h3>Offline cache</h3><p>An account-scoped Room cache revalidates responses with ETag / Last-Modified headers, reuses the stored body on HTTP 304 and serves cached lists, READMEs and issues when the network is down — with an offline notice on the home lists.</p></div>
       </div>
     </section>
 
@@ -206,8 +207,8 @@
           <thead><tr><th>Layer</th><th>Responsibility</th></tr></thead>
           <tbody>
             <tr><td>ui/</td><td>Compose screens, one immutable StateFlow ViewModel, lifecycle-aware collection, cancelable jobs, session epochs across account boundaries.</td></tr>
-            <tr><td>data/</td><td>GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage.</td></tr>
-            <tr><td>test/</td><td>MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits and binary/invalid content rejection; JVM ViewModel tests for sign-in, account switching and rollback, sign-out, list cache, link back stack, read-only tags and error messaging.</td></tr>
+            <tr><td>data/</td><td>GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage, Room response cache scoped to guest or account ids with ETag / Last-Modified conditional requests.</td></tr>
+            <tr><td>test/</td><td>MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits, conditional-request 304 reuse, offline fallback and per-account cache isolation; JVM ViewModel tests for sign-in, account switching and rollback, sign-out and cache purge, list cache, offline notice, link back stack, read-only tags and error messaging.</td></tr>
           </tbody>
         </table>
       </div>
@@ -241,8 +242,8 @@ app/build/outputs/apk/debug/app-debug.apk</pre>
       </div>
       <div class="status-list">
         <div class="status"><span class="pill done">Verified</span><p><strong>Build, unit tests and release lint</strong> run locally and in Android CI; the signed preview APK is published as a release asset.</p></div>
-        <div class="status"><span class="pill next">Next</span><p><strong>OAuth device flow</strong> and <strong>Room offline cache</strong> with ETag conditional requests.</p></div>
-        <div class="status"><span class="pill later">Later</span><p><strong>PR diffs &amp; review, Actions logs, issue creation</strong>, adaptive panes, TalkBack and localization.</p></div>
+        <div class="status"><span class="pill next">Next</span><p><strong>OAuth device flow</strong> and <strong>pull request diffs &amp; review</strong>.</p></div>
+        <div class="status"><span class="pill later">Later</span><p><strong>Actions logs, issue creation</strong>, adaptive panes, TalkBack and localization.</p></div>
         <div class="status"><span class="pill later">Pending</span><p><strong>On-device acceptance:</strong> screenshots, accessibility checks and real-device API journeys, tracked item by item in <code>docs/DEVICE_ACCEPTANCE.md</code>.</p></div>
       </div>
     </section>

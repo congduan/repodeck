@@ -12,7 +12,7 @@
 
 [English](README.md) · [路线图](docs/ROADMAP.md) · [需求清单](docs/REQUIREMENTS.md) · [更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-> 0.9.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
+> 0.10.0 开发预览。源码已在 CI 中完成编译、单元测试与 Lint；真机验收（截图、无障碍、真实设备 API 走查）仍记录在路线图与 [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 中。RepoDeck 为独立项目，与 GitHub 官方无关联。
 
 ## 功能
 
@@ -24,6 +24,7 @@
 - 阅读 Issue、PR、Release 描述；未支持的操作跳转到对应 GitHub 页面。
 - 使用多个 GitHub 账号的个人访问令牌登录，令牌集中存放在由 Android Keystore AES/GCM 加密的保险库中；可在账号页切换账号；收藏/取消收藏均以服务端结果为准。
 - Material 3 深浅主题、edge-to-edge 布局、手机底栏与宽屏侧栏、文本选择、加载/出错/空状态。不编造任何指标。
+- 按账号隔离的 Room 离线缓存：首页列表、仓库信息、README、目录列表、Issue/PR、评论、Release、分支与标签在重启后仍保留；刷新时携带 `If-None-Match` / `If-Modified-Since`，服务端返回 `304` 时直接复用本地正文且不消耗 GitHub API 配额；断网时回退缓存并在首页显示「Showing cached content · offline」提示。限流提示会带 `X-RateLimit-Reset` 恢复时间或 `Retry-After` 秒数。单条上限 256 KiB、每个账号 scope 总量上限 32 MiB（按最近访问时间淘汰最旧条目）；请求始终网络优先，缓存只是断网回退，尚未做「先渲染缓存再后台刷新」，且只有首页列表显示离线提示。
 - 无 WebView、无后端代理、无统计埋点、不记录令牌日志。
 
 ## 下载与构建
@@ -45,18 +46,18 @@ APK 输出在 `app/build/outputs/apk/debug/`。GitHub Actions 每次推送运行
 | 层 | 职责 |
 |---|---|
 | `ui/` | Compose 页面、单一不可变 `StateFlow` ViewModel、生命周期感知收集、可取消任务、跨账号会话代际隔离 |
-| `data/` | 可取消 OkHttp 的 GitHub REST 传输层、类型化 Kotlin Serialization 模型、输入边界校验、Keystore AES-GCM 凭据存储 |
-| `test/` | MockWebServer 校验分页、Authorization 头、显式写方法、重定向、限流与二进制/非法内容拒绝；JVM ViewModel 测试覆盖登录、账号切换与回滚、登出、列表缓存、应用内链接回退栈、只读标签与错误提示 |
+| `data/` | 可取消 OkHttp 的 GitHub REST 传输层、类型化 Kotlin Serialization 模型、输入边界校验、Keystore AES-GCM 凭据存储、按 guest/账号 id 隔离并支持 ETag/Last-Modified 条件请求的 Room 响应缓存 |
+| `test/` | MockWebServer 校验分页、Authorization 头、显式写方法、重定向、限流、二进制/非法内容拒绝、条件请求 `304` 复用、断网回退与按账号缓存隔离/失效；JVM ViewModel 测试覆盖登录、账号切换与回滚、登出与缓存清理、列表缓存、离线提示、应用内链接回退栈、只读标签与错误提示 |
 
 ## 认证与隐私
 
 公开发现与浏览无需令牌。账号相关功能请在 GitHub 设置中创建限定范围、带过期时间的令牌并在设备上输入。仓库权限按需授予；收藏需要对应的用户权限。通知接口需要支持通知权限的经典 PAT，细粒度 PAT 不支持。参见 [GitHub 权限说明](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) 与 [通知接口文档](https://docs.github.com/en/rest/activity/notifications)。切勿在 Issue 或聊天中提交令牌。
 
-令牌仅直连 GitHub REST API，不写日志，只以 Android Keystore 加密的 AES/GCM 保险库形式落盘。切换账号会清空已加载的账号内容并保留各账号已保存的令牌；退出登录或移除账号会删除该账号的已保存令牌。公开头像可能从 GitHub 头像 CDN 加载。README、Issue、PR 与 Release 正文均为原生排版渲染，不运行远程 HTML 或 JavaScript。Markdown 引用的图片通过 HTTPS 直接从其来源地址加载；Markdown/HTML 链接仅允许 http(s) 与 mailto 协议，并交由系统浏览器或邮件客户端打开；github.com 的仓库/Issue/文件链接在应用内打开，返回键可回到上一个仓库。超过 256 KiB 的文件与二进制文件不在应用内显示。
+令牌仅直连 GitHub REST API，不写日志，只以 Android Keystore 加密的 AES/GCM 保险库形式落盘。切换账号会清空已加载的账号内容并保留各账号已保存的令牌；退出登录或移除账号会删除该账号的已保存令牌。供离线浏览的 API 响应缓存在应用私有的 Room 数据库中，按 `guest` 或 `acct-<数字 id>` 分域（绝不使用令牌或令牌哈希）；切换账号时各账号缓存相互隔离，登出或移除账号会清掉该账号的缓存，登出最后一个账号会清空全部缓存，未登录请求只读写 guest 域。公开头像可能从 GitHub 头像 CDN 加载。README、Issue、PR 与 Release 正文均为原生排版渲染，不运行远程 HTML 或 JavaScript。Markdown 引用的图片通过 HTTPS 直接从其来源地址加载；Markdown/HTML 链接仅允许 http(s) 与 mailto 协议，并交由系统浏览器或邮件客户端打开；github.com 的仓库/Issue/文件链接在应用内打开，返回键可回到上一个仓库。超过 256 KiB 的文件与二进制文件不在应用内显示。
 
 ## 状态与路线图
 
-见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)、[docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 包含 OAuth 设备流、Room 离线缓存以及真机验收；ViewModel 已改为构造注入并由 JVM 单测覆盖，真机走查清单可直接用于实机执行。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
+见 [docs/ROADMAP.md](docs/ROADMAP.md)、[docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)、[docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) 与 [CHANGELOG.md](CHANGELOG.md)。P0 目前剩 OAuth 设备流与真机验收；ViewModel 已改为构造注入并由 JVM 单测覆盖，真机走查清单可直接用于实机执行。编辑功能需要带写权限的令牌（经典 `repo`，或细粒度 Contents / Issues / Pull requests 读写权限）。
 
 ## 参与贡献
 

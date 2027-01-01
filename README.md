@@ -12,7 +12,7 @@
 
 [中文说明](README.zh-CN.md) · [Roadmap](docs/ROADMAP.md) · [Requirements](docs/REQUIREMENTS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-> Developer preview · v0.9.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
+> Developer preview · v0.10.0. Source is compiled, unit-tested and linted in CI; on-device acceptance (screenshots, accessibility, real-device API journeys) is still tracked in the roadmap and in [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md). RepoDeck is independent and not affiliated with GitHub.
 
 ## Experience
 
@@ -24,6 +24,7 @@
 - Read issue, PR and release descriptions; hand off to the exact GitHub page for unsupported actions.
 - Sign in with one or more GitHub accounts using personal access tokens stored in an Android Keystore AES/GCM-encrypted vault; switch accounts from the Account screen; explicit star/unstar operations verified against the server.
 - Material 3 light/dark design, edge-to-edge layout, navigation bar on phones and rail on wider screens, selectable text, loading/error/empty states. No mock metrics.
+- Account-scoped offline cache in a Room database: home lists, repositories, READMEs, directory listings, issues/PRs, comments, releases, branches and tags are kept between launches, revalidated with `If-None-Match` / `If-Modified-Since` (a `304` reuses the stored body without spending GitHub API quota), and served from cache with a "Showing cached content · offline" notice when the network is unavailable. Rate-limit messages include the `X-RateLimit-Reset` time or `Retry-After` seconds. Each entry is capped at 256 KiB and each account scope at 32 MiB (oldest access evicted first); responses are fetched from the network first, so cached screens are a fallback rather than a stale-while-revalidate view, and only the home lists show the offline notice.
 - No WebView, no backend proxy, no telemetry, no credential logging.
 
 ## Download & build
@@ -45,18 +46,18 @@ The APK is written to `app/build/outputs/apk/debug/`. GitHub Actions runs the sa
 | Layer | Responsibility |
 |---|---|
 | `ui/` | Compose screens, one immutable `StateFlow` ViewModel, lifecycle-aware collection, cancelable jobs, session epochs across account boundaries |
-| `data/` | GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage |
-| `test/` | MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits and binary/invalid content rejection; JVM ViewModel tests for sign-in, account switching and rollback, sign-out, list cache, in-app link back stack, read-only tags and error messaging |
+| `data/` | GitHub REST transport with cancelable OkHttp calls, typed Kotlin serialization models, input bounds, Keystore AES-GCM credential storage, Room response cache scoped to guest or account ids with ETag/Last-Modified conditional requests |
+| `test/` | MockWebServer checks for pagination, authorization headers, explicit write methods, redirection, rate limits, binary/invalid content rejection, conditional-request `304` reuse, offline fallback and per-account cache isolation/invalidation; JVM ViewModel tests for sign-in, account switching and rollback, sign-out and cache purge, list cache, offline notice, in-app link back stack, read-only tags and error messaging |
 
 ## Authentication & privacy
 
 Public discovery and browsing work without a token. For account features, create a limited, expiring token in GitHub settings and enter it on the device. Repository permissions should match the private content you need; starring requires the corresponding user permission. The notifications endpoint requires a classic PAT with notification access — fine-grained PATs do not support it. See the [official GitHub permission guide](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) and [notification docs](https://docs.github.com/en/rest/activity/notifications). Never submit tokens in GitHub issues or chat.
 
-Tokens go directly to the GitHub REST API, are never logged, and are stored only as an AES/GCM-encrypted vault keyed by the Android Keystore. Switching accounts clears loaded account content while keeping each saved token; signing out or removing an account deletes that account's saved token. Public avatar images may be loaded from GitHub's avatar CDN. README, issue, PR and release bodies are rendered natively as formatted text; no remote HTML or JavaScript runs. Images referenced by Markdown are loaded over HTTPS directly from their source URLs, and Markdown/HTML links only honour http(s) and mailto schemes and open in the system browser or mail client; relative links and images resolve against the repository ref, and github.com repository/issue/file links open in-app with back navigation to the previous repository. Binary files and text files over 256 KiB are not displayed inline.
+Tokens go directly to the GitHub REST API, are never logged, and are stored only as an AES/GCM-encrypted vault keyed by the Android Keystore. Switching accounts clears loaded account content while keeping each saved token; signing out or removing an account deletes that account's saved token. API responses cached for offline use live in the app-private Room database keyed by `guest` or `acct-<numeric id>` (never by token or token hash); switching accounts keeps each account's cache separate, signing out or removing an account deletes its cached responses, signing out of the last account clears the whole cache, and unauthenticated requests only read and write the guest scope. Public avatar images may be loaded from GitHub's avatar CDN. README, issue, PR and release bodies are rendered natively as formatted text; no remote HTML or JavaScript runs. Images referenced by Markdown are loaded over HTTPS directly from their source URLs, and Markdown/HTML links only honour http(s) and mailto schemes and open in the system browser or mail client; relative links and images resolve against the repository ref, and github.com repository/issue/file links open in-app with back navigation to the previous repository. Binary files and text files over 256 KiB are not displayed inline.
 
 ## Status & roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md), [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) and [CHANGELOG.md](CHANGELOG.md). P0 covers OAuth device flow, Room offline caching and physical-device acceptance; the ViewModel is constructor-injected and covered by JVM unit tests, and the device checklist is ready for real-hardware runs. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md), [docs/DEVICE_ACCEPTANCE.md](docs/DEVICE_ACCEPTANCE.md) and [CHANGELOG.md](CHANGELOG.md). P0 now covers OAuth device flow and physical-device acceptance; the ViewModel is constructor-injected and covered by JVM unit tests, and the device checklist is ready for real-hardware runs. Editing requires a token with write scope (classic `repo`, or fine-grained Contents / Issues / Pull requests read-and-write).
 
 ## Contributing
 

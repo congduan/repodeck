@@ -6,7 +6,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.congduan.repodeck.RepodeckApplication
 import com.congduan.repodeck.data.*
+import com.congduan.repodeck.data.cache.ResponseCache
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -88,6 +90,13 @@ private data class ListSnapshot(
     val query: String = "",
     val sort: String = "stars",
     val inboxFilter: InboxFilter = InboxFilter.Unread,
+    val offlineNotice: Boolean = false,
+)
+
+private data class RemovalOutcome(
+    val ok: Boolean,
+    val next: StoredAccount?,
+    val error: String? = null,
 )
 
 data class DeckState(
@@ -112,6 +121,7 @@ data class DeckState(
     val hasNext: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    val offlineNotice: Boolean = false,
     val detail: DetailState? = null,
     val detailStack: List<DetailState> = emptyList(),
 )
@@ -121,6 +131,7 @@ class DeckViewModel(
     private val api: GitHubApi,
     private val store: CredentialStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val cache: ResponseCache? = null,
 ) : ViewModel() {
     private var token: String? = null
     private var vault = AccountVault()
@@ -155,7 +166,7 @@ class DeckViewModel(
                 if (saved.accounts.isNotEmpty() && active != null) {
                     vault = saved
                     mutable.update { it.copy(accounts = saved.summaries()) }
-                    authenticate(active.token)
+                    authenticate(active.token, offlineFallback = active)
                 } else if (legacy != null) {
                     authenticate(legacy)   // one-time migration; authenticate() rewrites the vault
                 } else {
@@ -191,17 +202,47 @@ class DeckViewModel(
     }
 
     /** Removes the active account and promotes the next saved one, or wipes the vault when it was the last. */
-    private suspend fun removeActiveAccount(): Pair<Boolean, StoredAccount?> = withContext(ioDispatcher) {
+    private suspend fun removeActiveAccount(): RemovalOutcome = withContext(ioDispatcher) {
         try {
             vaultLock.withLock {
+                val departing = vault.active()
                 val updated = vault.remove(vault.activeId ?: -1L)
                 val next = updated.active()
-                val ok = if (next == null) store.clearAll() else store.writeVault(updated)
-                if (ok) vault = if (next == null) AccountVault() else updated
-                ok to next
+                // Cache data must be cleared before credentials so a failed wipe leaves a retryable state.
+                if (next == null) {
+                    val cacheCleared = try {
+                        cache?.clearAll()
+                        true
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { false }
+                    if (!cacheCleared) {
+                        return@withLock RemovalOutcome(false, null,
+                            "Could not clear cached data on this device. Sign out again or clear app storage.")
+                    }
+                    val ok = store.clearAll()
+                    if (!ok) return@withLock RemovalOutcome(false, null)
+                    vault = AccountVault()
+                    // The last account is gone: public browsing must resume writing to the guest cache.
+                    api.setCacheScope("guest")
+                    RemovalOutcome(true, null)
+                } else {
+                    val cacheCleared = try {
+                        departing?.let { cache?.clearScope("acct-${it.id}") }
+                        true
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { false }
+                    if (!cacheCleared) {
+                        return@withLock RemovalOutcome(false, null,
+                            "Could not clear cached data on this device. Sign out again or clear app storage.")
+                    }
+                    val ok = store.writeVault(updated)
+                    if (!ok) return@withLock RemovalOutcome(false, null)
+                    vault = updated
+                    RemovalOutcome(true, next)
+                }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { false to null }
+        catch (_: Exception) { RemovalOutcome(false, null) }
     }
 
     fun signIn(candidate: String) {
@@ -215,23 +256,35 @@ class DeckViewModel(
         authJob = viewModelScope.launch { authenticate(trimmed) }
     }
 
-    private suspend fun authenticate(candidate: String) {
+    private suspend fun authenticate(candidate: String, offlineFallback: StoredAccount? = null) {
         mutable.update { it.copy(authenticating = true, authError = null) }
         try {
-            val user = api.account(candidate)
+            val user = try {
+                api.account(candidate)
+            } catch (e: GitHubException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                // Offline launch: keep the saved identity so cached screens stay readable.
+                // The token is re-validated by the next online request (a 401 still surfaces).
+                offlineFallback?.let { User(login = it.login, id = it.id) } ?: throw e
+            }
             val stored = mutateVault { it.upsert(StoredAccount(user.id, user.login, candidate)) }
             if (!stored) throw IOException("Could not store credentials.")
             sessionEpoch++
             detailGeneration++
             linkJob?.cancel()
             token = candidate
+            api.setCacheScope("acct-${user.id}")
             detailCache.clear(); listCache.clear()
             listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel(); inboxJob?.cancel()
             profileJob?.cancel(); accountJob?.cancel()
             mutable.update { it.copy(account = user, authenticating = false, switching = false,
                 accounts = vault.summaries(), detail = null, detailStack = emptyList(), profileBusy = false, profileError = null, profileNotice = null,
                 repos = emptyList(), inbox = emptyList(), inboxFilter = InboxFilter.Unread, inboxBusy = false,
-                inboxNotice = null, inboxExternalUrl = null, page = 1, hasNext = false, loading = false, error = null) }
+                inboxNotice = null, inboxExternalUrl = null, page = 1, hasNext = false, loading = false, error = null,
+                offlineNotice = false) }
             fetchList()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -255,7 +308,7 @@ class DeckViewModel(
         mutable.update { it.copy(switching = true, authError = null, detail = null, detailStack = emptyList(),
             repos = emptyList(), inbox = emptyList(), inboxFilter = InboxFilter.Unread, inboxBusy = false,
             inboxNotice = null, inboxExternalUrl = null, page = 1, hasNext = false,
-            loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
+            loading = false, error = null, offlineNotice = false, profileBusy = false, profileError = null, profileNotice = null) }
         authJob = viewModelScope.launch {
             try {
                 val user = api.account(target.token)
@@ -270,11 +323,12 @@ class DeckViewModel(
                 profileJob?.cancel(); accountJob?.cancel()
                 detailCache.clear(); listCache.clear()
                 token = target.token
+                api.setCacheScope("acct-${user.id}")
                 mutable.update { it.copy(account = user, switching = false, accounts = vault.summaries(),
                     detail = null, detailStack = emptyList(), repos = emptyList(), inbox = emptyList(),
                     inboxFilter = InboxFilter.Unread, inboxBusy = false, inboxNotice = null, inboxExternalUrl = null,
                     page = 1, hasNext = false,
-                    loading = false, error = null, profileBusy = false, profileError = null, profileNotice = null) }
+                    loading = false, error = null, offlineNotice = false, profileBusy = false, profileError = null, profileNotice = null) }
                 fetchList()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -282,6 +336,31 @@ class DeckViewModel(
                     authError = "Could not switch account: " + message(e), accounts = vault.summaries()) }
             }
         }
+    }
+
+    /** Removes a saved non-active account; cache is cleared before credentials so failures stay retryable. */
+    private suspend fun removeSavedAccount(id: Long): RemovalOutcome = withContext(ioDispatcher) {
+        try {
+            vaultLock.withLock {
+                val departing = vault.accounts.firstOrNull { it.id == id }
+                    ?: return@withLock RemovalOutcome(true, vault.active())
+                val updated = vault.remove(id)
+                val cacheCleared = try {
+                    cache?.clearScope("acct-${departing.id}")
+                    true
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+                if (!cacheCleared) {
+                    return@withLock RemovalOutcome(false, null,
+                        "Could not clear cached data on this device. Try again or clear app storage.")
+                }
+                val ok = store.writeVault(updated)
+                if (!ok) return@withLock RemovalOutcome(false, null)
+                vault = updated
+                RemovalOutcome(true, updated.active())
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { RemovalOutcome(false, null) }
     }
 
     fun removeAccount(id: Long) {
@@ -293,30 +372,32 @@ class DeckViewModel(
         val epoch = sessionEpoch
         accountJob?.cancel()
         accountJob = viewModelScope.launch {
-            val ok = mutateVault { it.remove(id) }
+            val outcome = removeSavedAccount(id)
             if (epoch != sessionEpoch) return@launch
-            if (ok) mutable.update { it.copy(accounts = vault.summaries()) }
-            else mutable.update { it.copy(authError = "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
+            if (outcome.ok) mutable.update { it.copy(accounts = vault.summaries()) }
+            else mutable.update { it.copy(authError = outcome.error ?: "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
         }
     }
 
     fun signOut() {
         if (state.value.authenticating || state.value.switching) return
         authJob?.cancel(); listJob?.cancel(); detailJob?.cancel(); starJob?.cancel(); writeJob?.cancel(); commentJob?.cancel(); refsJob?.cancel()
-        inboxJob?.cancel()
+        inboxJob?.cancel(); linkJob?.cancel()
         profileJob?.cancel(); accountJob?.cancel()
         sessionEpoch++
         token = null
+        api.setCacheScope("guest")
         detailCache.clear(); listCache.clear()
         mutable.value = DeckState(destination = Destination.Account, authenticating = true, accounts = state.value.accounts)
         // Block reconnect until deletion completes to avoid a clear/write race.
         authJob = viewModelScope.launch {
-            val (ok, next) = removeActiveAccount()
-            if (!ok) {
+            val outcome = removeActiveAccount()
+            if (!outcome.ok) {
                 mutable.update { it.copy(authenticating = false, authError =
-                    "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
+                    outcome.error ?: "Could not delete saved token. Clear app storage or revoke it in GitHub settings.") }
                 return@launch
             }
+            val next = outcome.next
             if (next != null) {
                 token = next.token
                 mutable.update { it.copy(accounts = vault.summaries()) }
@@ -337,7 +418,7 @@ class DeckViewModel(
             // A list that is still loading (or was cleared for a refresh) must not be cached as empty.
             if (current.loading) listCache.remove(current.destination)
             else listCache[current.destination] = ListSnapshot(current.repos, current.inbox, current.page,
-                current.hasNext, current.query, current.sort, current.inboxFilter)
+                current.hasNext, current.query, current.sort, current.inboxFilter, current.offlineNotice)
         }
         detailCache.clear()
         val cached = if (destination == Destination.Account) null else listCache[destination]
@@ -350,6 +431,7 @@ class DeckViewModel(
                 query = cached?.query ?: it.query,
                 sort = cached?.sort ?: it.sort,
                 inboxFilter = cached?.inboxFilter ?: it.inboxFilter,
+                offlineNotice = cached?.offlineNotice ?: false,
                 loading = false, error = null)
         }
         if (cached == null || destination == Destination.Account) fetchList()
@@ -390,6 +472,7 @@ class DeckViewModel(
         }
         val page = if (append) snapshot.page + 1 else 1
         mutable.update { it.copy(loading = true, error = null,
+            offlineNotice = if (append) it.offlineNotice else false,
             repos = if (append) it.repos else emptyList(),
             inbox = if (append) it.inbox else emptyList(),
             page = if (append) it.page else 1,
@@ -400,7 +483,8 @@ class DeckViewModel(
                     val data = api.inbox(checkNotNull(auth), page, snapshot.inboxFilter)
                     if (epoch == sessionEpoch && state.value.destination == dest) {
                         mutable.update { it.copy(inbox = (it.inbox + data.items).distinctBy(InboxItem::id),
-                            page = page, hasNext = data.hasNext, loading = false) }
+                            page = page, hasNext = data.hasNext, loading = false,
+                            offlineNotice = if (append) (it.offlineNotice || data.fromCache) else data.fromCache) }
                     }
                 } else {
                     val data = when (dest) {
@@ -411,7 +495,8 @@ class DeckViewModel(
                     }
                     if (epoch == sessionEpoch && state.value.destination == dest) {
                         mutable.update { it.copy(repos = (it.repos + data.items).distinctBy(Repo::id),
-                            page = page, hasNext = data.hasNext, loading = false) }
+                            page = page, hasNext = data.hasNext, loading = false,
+                            offlineNotice = if (append) (it.offlineNotice || data.fromCache) else data.fromCache) }
                     }
                 }
             } catch (e: CancellationException) { throw e }
@@ -1230,7 +1315,10 @@ class DeckViewModel(
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { DeckViewModel(GitHubApi(), TokenStore(application)) }
+            initializer {
+                val cache = (application as RepodeckApplication).responseCache
+                DeckViewModel(GitHubApi().apply { responseCache = cache }, TokenStore(application), cache = cache)
+            }
         }
     }
 }

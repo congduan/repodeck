@@ -117,4 +117,4 @@ data class TagRef(val name: String, val commit: RefCommit = RefCommit())
 
 enum class RefKind { Branch, Tag }
 
-data class Page<T>(val items: List<T>, val hasNext: Boolean)
+data class Page<T>(val items: List<T>, val hasNext: Boolean, val fromCache: Boolean = false)

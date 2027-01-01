@@ -4,6 +4,36 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Added
+- Account-scoped offline cache backed by a Room database (`repodeck-cache.db`): home lists (Discover, Repositories, Stars, Inbox), repository metadata, README, directory listings and small UTF-8 files, issue/PR lists and details, comment pages, release lists and details, branches and tags are stored between launches. Each row is keyed by the `guest` scope or `acct-<numeric id>` — never by a token or token hash.
+- Conditional requests: cached resources are revalidated with `If-None-Match` / `If-Modified-Since`; a `304 Not Modified` reuses the stored body without spending GitHub API quota and merges any updated `ETag`, `Last-Modified` or `Link` pagination metadata into the stored entry.
+- Offline fallback: when a request fails in transport, the cached response is returned instead of an error and the home list shows a "Showing cached content · offline" notice (also when the cached list is empty). HTTP errors (`401`, `403`, `404`, `409`, `422`, `429`, `5xx`) still surface as errors and never fall back to stale data. Launching offline keeps the saved account identity so cached screens stay readable; a later `401` still surfaces.
+- Cache writes are bounded: entries over 256 KiB are not stored, each scope is capped at 32 MiB with oldest-accessed entries evicted first, and eviction plus replacement run in one Room transaction.
+- Rate-limit messages now include the recovery time when GitHub provides it: `403` with `X-RateLimit-Remaining: 0` appends `Resets at HH:mm` from `X-RateLimit-Reset`, and `429` reports the `Retry-After` seconds.
+
+### Changed
+- Write actions invalidate the affected cache entries in the current scope only: editing an issue/PR drops its detail and list pages, creating/editing/deleting a comment drops comment pages, committing a file drops contents and README entries, starring drops search / personal-repo / starred list pages and the exact repository key, and notification read/subscribe actions drop inbox pages.
+- Switching accounts selects the new account's cache scope so each account's cached responses stay separate; signing out or removing an account clears that account's scope before its token is deleted (a purge failure aborts with a message and leaves the account retryable), signing out of the last account clears the whole cache, and a generation guard prevents requests issued before a scope change from writing into the old scope.
+- A new `fromCache` flag on `Page` flows into the home list state, and the offline notice is carried with the in-memory list snapshot when switching destinations.
+
+### Fixed
+- HTTP `304` responses are treated as successful revalidation rather than errors, and the cached validators are refreshed from the response headers.
+- A `404` for a repository README removes any previously cached README so a deleted README cannot reappear offline, and a fresh response too large to cache removes the stale entry it replaces instead of keeping it indefinitely.
+- Requests without a token never read or write an account cache scope, and authenticated requests never read or write the guest scope.
+- Each cache write carries a unique revision, and late cleanup (a `404`, an oversized body, a scope change during a write) deletes only the revision it read or wrote, so it can never remove a newer entry for the same resource — even one with the same body but refreshed validators.
+- Cancellation during cache reads, writes or invalidations propagates to the caller instead of being swallowed; cleanup that must finish runs even after cancellation.
+
+### Tests
+- New JVM suites `CacheKeysTest` (4 cases: distinct keys per resource, prefix isolation across repositories, exact-removal rule for `repo|owner/name`, escaped components for `|` and `%`) and `CacheBudgetTest` (5 cases: entry bounds, no eviction when under cap, single and full eviction, already-over-cap usage).
+- `GitHubApiTest` gains 25 cases: `304` revalidation reuse with ETag refresh, 304 without ETag keeping the stored validator, 304 `Link` pagination merge (next cleared when the header drops the next relation, kept when the header is absent), fresh body/ETag replacement, offline fallback with `fromCache`, HTTP errors never falling back, per-scope isolation, authenticated requests bypassing the guest cache, unauthenticated requests bypassing an account cache, oversized responses not cached, evicting stale entries and throwing instead of falling back to cache, missing README not cached and README 404 invalidation (account and guest scopes), work/star cache invalidation, scope change during a request and while a cache put is suspended, late cleanup keeping a newer entry (different body and same body with a newer revision), cancellation propagating from a cache write, and rate-limit reset / `Retry-After` messages.
+- `DeckViewModelTest` gains 11 cases: switched account does not reuse the previous account's ETag, sign-out of the last account clears the whole cache, sign-out with a promoted account clears the departing account's scope, scope purge and full-cache purge failures abort without deleting the token, removing a saved account clears only its scope and reports a purge failure without deleting its token, offline fallback with and without cached items, cache revalidation of a prefetched entry showing no offline notice, and the offline notice surviving a destination switch.
+
+### Docs
+- README (English and Chinese), `SUPPORT.md` known limitations, `docs/ROADMAP.md` (P0 item and REQ-04 checked off with the scope of this first part) and the project website now describe the offline cache, its limits (network-first fallback, home-list-only offline notice, 256 KiB / 32 MiB caps) and the remaining P0 work (OAuth device flow, on-device acceptance).
+
+
 ## [0.9.0] - 2027-01-01
 
 ### Added

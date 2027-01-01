@@ -7,7 +7,7 @@ The aim is a high-quality native GitHub client independent from the official app
 - [ ] Install/debug APK on phone, capture light/dark + tablet screenshots and accessibility checks. Reusable checklist: [docs/DEVICE_ACCEPTANCE.md](DEVICE_ACCEPTANCE.md) (all items unchecked until executed on real hardware).
 - [ ] OAuth device authorization with a registered client ID, safe user code polling, expiry and revocation handling; no client secret in Android.
 - [x] Account switching across multiple saved accounts (encrypted vault, verified switch, per-session content reset).
-- [ ] Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
+- [x] Room offline cache isolated by account, refresh/retry policy with GitHub rate limits.
 - [x] Native Markdown rendering for README/issue/PR/release bodies (headings, lists, tables, code blocks, quotes, images, links).
 - [x] Editing: issue/PR title, body and state; comments list/create/edit/delete; README and small text-file commits via the contents API.
 - [x] Native code syntax highlighting for fenced Markdown blocks and repository source files (language from fence info string or file extension), with light/dark palettes.
@@ -41,7 +41,8 @@ No mock repository metrics, false successful writes, leaked token/private cache,
   - 已完成 v0.6.0：按当前文档所在目录计算 linkBase/imageBase，归一化 `./` 与 `../`；同文档 `#anchor` 链接按 GitHub 风格 slug 滚动定位标题；Code 页签的 `.md`/`.markdown` 文件按原生 Markdown 渲染。
 - [x] **REQ-03** 通知收件箱深链路由与已读/筛选管理（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
   - 已完成 v0.7.0：Issue/PR/Release 通知点击直达对应详情并可返回收件箱；支持单条已读、全部已读（二次确认）、取消订阅与未读/参与/全部筛选，403 提示需 classic PAT 的 notifications 权限。
-- [ ] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+- [x] **REQ-04** Room 持久化离线缓存（按账号隔离）与 ETag 条件请求（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成 v0.10.0（第一部分）：Room 响应缓存表 `response_cache`（`scope` 为 `guest` 或 `acct-<id>`，主键 `(scope, cache_key)`），缓存首页列表（发现/个人仓库/收藏/通知）、仓库信息、README、目录与文本文件、Issue/PR 列表与详情、评论分页、Release 列表与详情、分支与标签；GET 请求携带 `If-None-Match`/`If-Modified-Since`，304 直接复用本地正文并合并新的校验头（不消耗配额）；仅在传输失败（断网）时回退缓存并在首页显示「Showing cached content · offline」提示，HTTP 401/403/404/409/422/429/5xx 仍如实报错；403 限流带 `X-RateLimit-Reset` 恢复时间、429 带 `Retry-After` 秒数；单条上限 256 KiB、每 scope 总量上限 32 MiB 按最近访问时间淘汰最旧条目；写操作（改 Issue/PR、发/改/删评论、提交文件、收藏）按精确 key 或资源前缀失效对应缓存；登录/切换账号设置 `acct-<id>` scope、登出/移除账号清理对应 scope（最后一个账号清空全部缓存），代际守卫阻止切换前发出的在途请求回填旧 scope，未登录请求只读写 `guest` scope。本期只做网络优先 + 离线回退，未做「先渲染缓存再后台刷新」与详情页离线提示，留待后续。
 - [x] **REQ-05** 2GB 内存级代码/Markdown 渲染虚拟化与 Tab 滑动手势冲突修复（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
   - 已完成 v0.8.0（第一部分）：源码阅读页改为 `LazyColumn` 按行虚拟化（最多 1500 行），词法高亮移到 `Dispatchers.Default`（首帧先显示纯文本，切换文件后上一次的高亮结果被丢弃），超过 200 字符的逻辑行拆分为续行渲染，横向滚动宽度取 max(等宽字宽 × 最宽行加权字符数（ASCII 1、制表符 4、非 ASCII 2），最宽候选行的实测宽度)；仓库详情 Tab 改用 `HorizontalPager` 与标签行双向同步，删除阈值手势，代码行/围栏代码块/宽表格的横向滚动优先消费本次手势；Markdown 围栏代码块在预处理阶段保留原始文本（含块引用内的围栏），均新增 48dp 复制按钮（复制完整原文并 Toast 提示；被预览上限截断的围栏块标注 "Partial preview" 且不可复制）；新增 `CodeLinesTest`（14 例）与 `MarkdownParserTest` 围栏保留/截断用例（含块引用与嵌套块引用内围栏、尾随空白与缩进保留、HTML 注释内围栏、容器边界与换行处截断）。
   - 已完成 v0.9.0（第二部分）：长 Markdown 文档按顶层块挂接外层 `LazyColumn`（每个顶层块一个 item 懒组合，卡片圆角与边框按段无缝绘制，每段独立选择），文档内 `#anchor` 链接优先滚动到已组合标题、否则经 `LazyListState` 计算绝对下标后滚动（含块引用内标题）；离屏段随 item 回收释放图片；新增 `RepodeckApplication` 配置 Coil 内存缓存上限 10%、磁盘缓存上限 48MB；新增 `MarkdownCardTest`（17 例）。

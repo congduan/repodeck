@@ -7,6 +7,8 @@ import com.congduan.repodeck.data.RefKind
 import com.congduan.repodeck.data.Repo
 import com.congduan.repodeck.data.StoredAccount
 import com.congduan.repodeck.data.User
+import com.congduan.repodeck.data.cache.CacheKeys
+import com.congduan.repodeck.data.cache.FakeResponseCache
 import androidx.lifecycle.viewModelScope
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -23,6 +25,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,7 +47,7 @@ class DeckViewModelTest {
         override fun clearAll(): Boolean { cleared = true; vault = AccountVault(); return true }
     }
 
-    private data class Rec(val method: String, val path: String, val auth: String?)
+    private data class Rec(val method: String, val path: String, val auth: String?, val etag: String? = null)
 
     private lateinit var server: MockWebServer
     private lateinit var api: GitHubApi
@@ -61,7 +64,8 @@ class DeckViewModelTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.requestUrl?.encodedPath ?: request.path.orEmpty()
-                requests += Rec(request.method.orEmpty(), path, request.getHeader("Authorization"))
+                requests += Rec(request.method.orEmpty(), path, request.getHeader("Authorization"),
+                    request.getHeader("If-None-Match"))
                 return handlers[path]?.invoke(request)
                     ?: json("""{"message":"not found"}""", 404)
             }
@@ -139,9 +143,14 @@ class DeckViewModelTest {
         handlers["/notifications"] = { json("[]") }
     }
 
-    private fun createVm(initialVault: AccountVault = AccountVault()): Pair<DeckViewModel, FakeCredentialStore> {
+    private fun createVm(
+        initialVault: AccountVault = AccountVault(),
+        cache: FakeResponseCache = FakeResponseCache(),
+    ): Pair<DeckViewModel, FakeCredentialStore> {
         val store = FakeCredentialStore(initialVault)
-        val vm = DeckViewModel(api, store, mainDispatcher)
+        api.responseCache = cache
+        api.setCacheScope("guest")
+        val vm = DeckViewModel(api, store, mainDispatcher, cache)
         vms += vm
         return vm to store
     }
@@ -434,5 +443,210 @@ class DeckViewModelTest {
         mainDispatcher.scheduler.advanceUntilIdle()
         assertEquals(listOf("bob-repo"), vm.state.value.repos.map { it.name })
         assertNull(vm.state.value.error)
+    }
+
+    @Test
+    fun switchedAccountDoesNotReusePreviousAccountsEtag() = runTest(mainDispatcher.scheduler) {
+        handlers["/search/repositories"] = {
+            json("""{"items":[${repoJson(10, "sample")}]}""").addHeader("ETag", "\"etag-a\"")
+        }
+        val (vm, _) = createVm(twoAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        assertTrue(requests.any { it.path == "/search/repositories" && it.auth == "Bearer tok-alice" })
+        vm.switchAccount(2)
+        awaitUntil("bob signed in") { vm.state.value.account?.login == "bob" && !vm.state.value.loading }
+        val bobSearch = requests.last { it.path == "/search/repositories" && it.auth == "Bearer tok-bob" }
+        assertNull(bobSearch.etag)
+    }
+
+    @Test
+    fun signOutLastAccountClearsResponseCache() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        val (vm, store) = createVm(singleAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.signOut()
+        awaitUntil("signed out") { !vm.state.value.authenticating && vm.state.value.account == null }
+        assertTrue(store.cleared)
+        assertTrue(cache.clearAllCalled)
+    }
+
+    @Test
+    fun signOutPromotesNextAndClearsDepartingCacheScope() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        val (vm, store) = createVm(twoAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.signOut()
+        awaitUntil("bob promoted") { vm.state.value.account?.login == "bob" }
+        assertTrue(cache.clearedScopes.contains("acct-1"))
+        assertFalse(cache.clearedScopes.contains("acct-2"))
+        assertFalse(cache.clearAllCalled)
+        assertFalse(store.cleared)
+        assertEquals(2L, store.vault.activeId)
+    }
+
+    @Test
+    fun signOutReportsScopeCacheFailureWithoutDeletingToken() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.failClearScope = true
+        val (vm, store) = createVm(twoAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.signOut()
+        awaitUntil("cache clear error") { vm.state.value.authError != null }
+        assertEquals(
+            "Could not clear cached data on this device. Sign out again or clear app storage.",
+            vm.state.value.authError,
+        )
+        assertFalse(vm.state.value.authenticating)
+        assertFalse(store.cleared)
+        assertEquals(1L, store.vault.activeId)
+        assertEquals(2, store.vault.accounts.size)
+    }
+
+    @Test
+    fun signOutReportsCacheClearAllFailureWithoutDeletingToken() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.failClearAll = true
+        val (vm, store) = createVm(singleAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.signOut()
+        awaitUntil("cache clear error") { vm.state.value.authError != null }
+        assertEquals(
+            "Could not clear cached data on this device. Sign out again or clear app storage.",
+            vm.state.value.authError,
+        )
+        assertFalse(vm.state.value.authenticating)
+        assertFalse(store.cleared)
+        assertEquals(1L, store.vault.activeId)
+        assertEquals(1, store.vault.accounts.size)
+    }
+
+    @Test
+    fun removingSavedAccountClearsOnlyItsCacheScope() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        val (vm, _) = createVm(twoAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.removeAccount(2)
+        awaitUntil("bob removed") { vm.state.value.accounts.size == 1 }
+        assertTrue(cache.clearedScopes.contains("acct-2"))
+        assertFalse(cache.clearedScopes.contains("acct-1"))
+    }
+
+    @Test
+    fun removingSavedAccountReportsCacheFailureWithoutDeletingToken() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.failClearScope = true
+        val (vm, store) = createVm(twoAccountVault(), cache)
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        vm.removeAccount(2)
+        awaitUntil("cache clear error") { vm.state.value.authError != null }
+        assertEquals(
+            "Could not clear cached data on this device. Try again or clear app storage.",
+            vm.state.value.authError,
+        )
+        assertEquals(listOf("alice", "bob"), vm.state.value.accounts.map { it.login }.sorted())
+        assertEquals(2, store.vault.accounts.size)
+        assertTrue(store.vault.accounts.any { it.id == 2L })
+    }
+
+    @Test
+    fun offlineFallbackShowsNoticeAndOnlineLoadClearsIt() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.seed(
+            "acct-1",
+            CacheKeys.search("stars:>5000", "stars", 1),
+            """{"items":[${repoJson(41, "cached-repo")}]}""",
+            etag = "\"e1\"",
+        )
+        val sever = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        handlers["/user"] = { sever() }
+        handlers["/search/repositories"] = { sever() }
+        val (vm, _) = createVm(singleAccountVault(), cache)
+        awaitUntil("cached repos loaded") {
+            vm.state.value.account?.login == "alice" &&
+                !vm.state.value.loading &&
+                vm.state.value.repos.isNotEmpty()
+        }
+        assertEquals("cached-repo", vm.state.value.repos.single().name)
+        assertTrue(vm.state.value.offlineNotice)
+    }
+
+    @Test
+    fun onlineLoadWithPrefetchedCacheShowsNoOfflineNotice() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.seed(
+            "acct-1",
+            CacheKeys.search("stars:>5000", "stars", 1),
+            """{"items":[${repoJson(41, "cached-repo")}]}""",
+            etag = "\"e1\"",
+        )
+        handlers["/search/repositories"] = {
+            json("""{"items":[${repoJson(42, "live-repo")}]}""").addHeader("ETag", "\"e2\"")
+        }
+        val (vm, _) = createVm(singleAccountVault(), cache)
+        awaitUntil("live repos loaded") {
+            vm.state.value.account?.login == "alice" &&
+                !vm.state.value.loading &&
+                vm.state.value.repos.any { it.name == "live-repo" }
+        }
+        assertFalse(vm.state.value.offlineNotice)
+        assertTrue(requests.any { it.path == "/search/repositories" && it.etag == "\"e1\"" })
+        assertEquals("\"e2\"", cache.snapshot("acct-1", CacheKeys.search("stars:>5000", "stars", 1))?.etag)
+    }
+
+    @Test
+    fun offlineFallbackWithEmptyCachedListStillShowsOfflineNotice() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.seed(
+            "acct-1",
+            CacheKeys.search("stars:>5000", "stars", 1),
+            """{"items":[]}""",
+            etag = "\"e1\"",
+        )
+        val sever = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        handlers["/user"] = { sever() }
+        handlers["/search/repositories"] = { sever() }
+        val (vm, _) = createVm(singleAccountVault(), cache)
+        awaitUntil("empty cached list loaded") {
+            vm.state.value.account?.login == "alice" &&
+                !vm.state.value.loading &&
+                vm.state.value.offlineNotice
+        }
+        assertTrue(vm.state.value.repos.isEmpty())
+        assertTrue(vm.state.value.offlineNotice)
+    }
+
+    @Test
+    fun offlineNoticeSurvivesDestinationSwitchFromSnapshot() = runTest(mainDispatcher.scheduler) {
+        val cache = FakeResponseCache()
+        cache.seed(
+            "acct-1",
+            CacheKeys.search("stars:>5000", "stars", 1),
+            """{"items":[${repoJson(41, "cached-repo")}]}""",
+            etag = "\"e1\"",
+        )
+        val sever = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        handlers["/user"] = { sever() }
+        handlers["/search/repositories"] = { sever() }
+        handlers["/user/repos"] = { sever() }
+        val (vm, _) = createVm(singleAccountVault(), cache)
+        awaitUntil("cached repos loaded") {
+            vm.state.value.account?.login == "alice" &&
+                !vm.state.value.loading &&
+                vm.state.value.repos.isNotEmpty()
+        }
+        assertTrue(vm.state.value.offlineNotice)
+
+        vm.go(Destination.Repositories)
+        awaitUntil("repositories request failed") {
+            vm.state.value.destination == Destination.Repositories &&
+                !vm.state.value.loading &&
+                vm.state.value.error != null
+        }
+        assertFalse(vm.state.value.offlineNotice)
+
+        vm.go(Destination.Discover)
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("cached-repo", vm.state.value.repos.singleOrNull()?.name)
+        assertTrue(vm.state.value.offlineNotice)
     }
 }

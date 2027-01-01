@@ -225,6 +225,9 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
                 })
             }
         }
+        if (s.offlineNotice) item {
+            OfflineNotice()
+        }
         if (needsAccount) item {
             EmptyPanel("Make it yours", "Sign in to access your personal repositories, stars and notifications.",
                 Icons.Outlined.AccountCircle, "Sign in", { vm.go(Destination.Account) })
@@ -258,6 +261,16 @@ private fun HomeScreen(s: DeckState, vm: DeckViewModel, modifier: Modifier) {
             if (s.hasNext || (s.loading && (s.repos.isNotEmpty() || s.inbox.isNotEmpty())))
                 item { MoreButton(s.loading, vm::loadMore) }
         }
+    }
+}
+
+@Composable
+private fun OfflineNotice() {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+        Text("Showing cached content · offline",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            style = MaterialTheme.typography.labelMedium)
     }
 }
 

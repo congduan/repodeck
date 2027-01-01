@@ -1,10 +1,18 @@
 package com.congduan.repodeck.data
 
+import com.congduan.repodeck.data.cache.CacheKeys
+import com.congduan.repodeck.data.cache.FakeResponseCache
+import java.io.IOException
+import java.time.Instant
 import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -430,5 +438,452 @@ class GitHubApiTest {
         val req = server.takeRequest()
         assertEquals("/repos/demo/project/issues/12", req.requestUrl!!.encodedPath)
         assertNull(req.getHeader("Authorization"))
+    }
+
+    // ---- Response cache and conditional requests ----
+
+    private fun searchBody(id: Long, name: String): String =
+        """{"items":[{"id":$id,"name":"$name","full_name":"demo/$name","owner":{"login":"demo"},"html_url":"https://github.com/demo/$name"}]}"""
+
+    private fun useCache(scope: String = "acct-1"): FakeResponseCache {
+        val cache = FakeResponseCache()
+        api.responseCache = cache
+        api.setCacheScope(scope)
+        return cache
+    }
+
+    @Test fun etagRevalidationReturnsCachedDataOn304() = runTest {
+        useCache()
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        val first = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, first.items.single().id)
+        assertFalse(first.fromCache)
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        val second = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, second.items.single().id)
+        assertFalse(second.fromCache)
+        assertEquals("\"v1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun freshResponseUpdatesCachedBodyAndEtag() = runTest {
+        val cache = useCache()
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody(searchBody(2, "two")).addHeader("ETag", "\"v2\""))
+        val refreshed = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(2L, refreshed.items.single().id)
+        assertFalse(refreshed.fromCache)
+        assertEquals("\"v1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"v2\"", cache.snapshot("acct-1", CacheKeys.search("kotlin", "stars", 1))?.etag)
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        val cached = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(2L, cached.items.single().id)
+        assertEquals("\"v2\"", server.takeRequest().getHeader("If-None-Match"))
+    }
+
+    @Test fun offlineNetworkFailureFallsBackToCachedResponse() = runTest {
+        useCache()
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        server.shutdown()
+        val offline = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, offline.items.single().id)
+        assertTrue(offline.fromCache)
+    }
+
+    @Test fun httpErrorsNeverFallBackToCache() = runTest {
+        useCache()
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        for (code in listOf(403, 429, 500)) {
+            server.enqueue(MockResponse().setResponseCode(code))
+            try {
+                api.search("kotlin", "stars", 1, "tok")
+                fail("Expected GitHubException for $code")
+            } catch (e: GitHubException) {
+                assertEquals(code, e.status)
+            }
+        }
+    }
+
+    @Test fun cacheIsIsolatedPerScope() = runTest {
+        useCache("acct-1")
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        api.setCacheScope("acct-2")
+        server.enqueue(MockResponse().setResponseCode(500))
+        try {
+            api.search("kotlin", "stars", 1, "tok")
+            fail("Expected 500")
+        } catch (e: GitHubException) {
+            assertEquals(500, e.status)
+        }
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+
+        server.shutdown()
+        try {
+            api.search("kotlin", "stars", 1, "tok")
+            fail("Expected IOException for uncached scope")
+        } catch (e: IOException) {
+            assertFalse(e is GitHubException)
+        }
+    }
+
+    @Test fun authenticatedRequestsNeverUseGuestCache() = runTest {
+        val cache = useCache("guest")
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        cache.seed("guest", key, searchBody(9, "old"), etag = "\"old\"")
+
+        server.enqueue(MockResponse().setBody(searchBody(1, "new")).addHeader("ETag", "\"v1\""))
+        val page = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, page.items.single().id)
+        assertFalse(page.fromCache)
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+
+        val snapshot = cache.snapshot("guest", key)
+        assertEquals("\"old\"", snapshot?.etag)
+        assertEquals(searchBody(9, "old"), snapshot?.body)
+        assertEquals(1, cache.keys("guest").size)
+    }
+
+    @Test fun oversizedResponseIsNotCached() = runTest {
+        val cache = useCache()
+        val huge = """{"items":[{"id":1,"name":"big","full_name":"demo/big","owner":{"login":"demo"},"html_url":"https://github.com/demo/big","description":"${"x".repeat(300 * 1024)}"}]}"""
+        server.enqueue(MockResponse().setBody(huge))
+        val page = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1, page.items.size)
+        assertTrue(cache.isEmpty("acct-1"))
+    }
+
+    @Test fun missingReadmeIsNotCached() = runTest {
+        val cache = useCache()
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}"""))
+        assertNull(api.readmeEntry(repo, token = "tok"))
+        assertTrue(cache.isEmpty("acct-1"))
+    }
+
+    @Test fun updateWorkInvalidatesWorkAndIssueKeysOnlyInOwnScope() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val workKey = CacheKeys.work("demo", "app", false, "open", 1)
+        val issueKey = CacheKeys.workItem("demo", "app", 7)
+        val repoKey = CacheKeys.repo("demo", "app")
+        cache.seed("acct-1", workKey, "{}")
+        cache.seed("acct-1", issueKey, "{}")
+        cache.seed("acct-1", repoKey, "{}")
+        cache.seed("acct-2", workKey, "{}")
+
+        server.enqueue(MockResponse().setBody(
+            """{"id":11,"number":7,"title":"Fixed","state":"closed","html_url":"https://github.com/demo/app/issues/7"}"""))
+        api.updateWork(repo, pull = false, number = 7, token = "tok", state = "closed")
+
+        assertNull(cache.snapshot("acct-1", workKey))
+        assertNull(cache.snapshot("acct-1", issueKey))
+        assertNotNull(cache.snapshot("acct-1", repoKey))
+        assertNotNull(cache.snapshot("acct-2", workKey))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.workPrefix("demo", "app")))
+    }
+
+    @Test fun setStarInvalidatesListPrefixesAndExactRepoKey() = runTest {
+        val cache = useCache("acct-1")
+        val app = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val searchKey = CacheKeys.search("kotlin", "stars", 1)
+        val myReposKey = CacheKeys.myRepos(1)
+        val starsKey = CacheKeys.stars(1)
+        val appKey = CacheKeys.repo("demo", "app")
+        val app2Key = CacheKeys.repo("demo", "app2")
+        cache.seed("acct-1", searchKey, "{}")
+        cache.seed("acct-1", myReposKey, "{}")
+        cache.seed("acct-1", starsKey, "{}")
+        cache.seed("acct-1", appKey, "{}")
+        cache.seed("acct-1", app2Key, "{}")
+        cache.seed("acct-2", appKey, "{}")
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setStar(app, "tok", true)
+
+        assertNull(cache.snapshot("acct-1", searchKey))
+        assertNull(cache.snapshot("acct-1", myReposKey))
+        assertNull(cache.snapshot("acct-1", starsKey))
+        assertNull(cache.snapshot("acct-1", appKey))
+        assertNotNull(cache.snapshot("acct-1", app2Key))
+        assertNotNull(cache.snapshot("acct-2", appKey))
+    }
+
+    @Test fun rateLimitMessagesIncludeResetAndRetryAfterWhenPresent() = runTest {
+        val reset = Instant.now().plusSeconds(600).epochSecond
+        server.enqueue(MockResponse().setResponseCode(403)
+            .addHeader("X-RateLimit-Remaining", "0")
+            .addHeader("X-RateLimit-Reset", reset.toString()))
+        try {
+            api.search("kotlin", "stars", 1, null)
+            fail("Expected 403")
+        } catch (e: GitHubException) {
+            assertTrue(e.userMessage, e.userMessage.startsWith("GitHub rate limit reached. Wait or sign in. Resets at "))
+            assertTrue(e.userMessage, e.userMessage.endsWith("."))
+        }
+
+        server.enqueue(MockResponse().setResponseCode(403).addHeader("X-RateLimit-Remaining", "0"))
+        try {
+            api.search("kotlin", "stars", 1, null)
+            fail("Expected 403")
+        } catch (e: GitHubException) {
+            assertEquals("GitHub rate limit reached. Wait or sign in.", e.userMessage)
+        }
+
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "30"))
+        try {
+            api.search("kotlin", "stars", 1, null)
+            fail("Expected 429")
+        } catch (e: GitHubException) {
+            assertEquals("Too many requests. Try again in 30 seconds.", e.userMessage)
+        }
+    }
+
+    @Test fun unauthenticatedRequestNeverReadsAccountScopeCache() = runTest {
+        val cache = useCache("acct-1")
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        cache.seed("acct-1", key, searchBody(9, "old"), etag = "\"old\"")
+
+        server.enqueue(MockResponse().setBody(searchBody(1, "new")).addHeader("ETag", "\"v1\""))
+        val page = api.search("kotlin", "stars", 1, null)
+        assertEquals(1L, page.items.single().id)
+        assertFalse(page.fromCache)
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"old\"", cache.snapshot("acct-1", key)?.etag)
+
+        server.shutdown()
+        try {
+            api.search("kotlin", "stars", 1, null)
+            fail("Expected IOException for uncached scope")
+        } catch (e: IOException) {
+            assertFalse(e is GitHubException)
+        }
+    }
+
+    @Test fun readme404InvalidatesPreviouslyCachedEntry() = runTest {
+        val cache = useCache()
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val key = CacheKeys.readme("demo", "project", null)
+        val body = """{"name":"README.md","path":"README.md","type":"file","size":2,"encoding":"base64","content":"aGk="}"""
+        server.enqueue(MockResponse().setBody(body).addHeader("ETag", "\"r1\""))
+        assertEquals("hi", api.readme(repo, token = "tok"))
+        assertNotNull(cache.snapshot("acct-1", key))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}"""))
+        assertNull(api.readmeEntry(repo, token = "tok"))
+        assertNull(cache.snapshot("acct-1", key))
+
+        server.shutdown()
+        // Without the stale entry, an offline read must not resurrect the old README.
+        assertNull(runCatching { api.readmeEntry(repo, token = "tok") }.getOrNull())
+    }
+
+    @Test fun guestReadme404InvalidatesGuestCachedEntry() = runTest {
+        val cache = useCache("guest")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val key = CacheKeys.readme("demo", "project", null)
+        val body = """{"name":"README.md","path":"README.md","type":"file","size":2,"encoding":"base64","content":"aGk="}"""
+        server.enqueue(MockResponse().setBody(body).addHeader("ETag", "\"g1\""))
+        assertEquals("hi", api.readme(repo, token = null))
+        assertNotNull(cache.snapshot("guest", key))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}"""))
+        assertNull(api.readmeEntry(repo, token = null))
+        assertNull(cache.snapshot("guest", key))
+    }
+
+    @Test fun oversizedFreshResponseEvictsStaleCacheEntry() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "small")).addHeader("ETag", "\"v1\""))
+        assertEquals(1L, api.search("kotlin", "stars", 1, "tok").items.single().id)
+        assertNotNull(cache.snapshot("acct-1", key))
+        server.takeRequest()
+
+        val huge = """{"items":[{"id":2,"name":"big","full_name":"demo/big","owner":{"login":"demo"},"html_url":"https://github.com/demo/big","description":"${"x".repeat(300 * 1024)}"}]}"""
+        server.enqueue(MockResponse().setBody(huge).addHeader("ETag", "\"v2\""))
+        assertEquals(2L, api.search("kotlin", "stars", 1, "tok").items.single().id)
+        assertNull(cache.snapshot("acct-1", key))
+
+        server.shutdown()
+        try {
+            api.search("kotlin", "stars", 1, "tok")
+            fail("Expected IOException when stale entry was removed")
+        } catch (e: IOException) {
+            assertFalse(e is GitHubException)
+        }
+    }
+
+    @Test fun notModifiedResponseUpdatesEtagAndPaginationMetadata() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "\"v2\"")
+            .addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        val revalidated = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, revalidated.items.single().id)
+        assertTrue(revalidated.hasNext)
+        assertEquals("\"v1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"v2\"", cache.snapshot("acct-1", key)?.etag)
+        assertEquals(true, cache.snapshot("acct-1", key)?.next)
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        api.search("kotlin", "stars", 1, "tok")
+        assertEquals("\"v2\"", server.takeRequest().getHeader("If-None-Match"))
+    }
+
+    @Test fun notModifiedWithoutEtagKeepsCachedEtag() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        api.search("kotlin", "stars", 1, "tok")
+        assertEquals("\"v1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"v1\"", cache.snapshot("acct-1", key)?.etag)
+    }
+
+    @Test fun scopeChangeDuringRequestPreventsStaleCacheWrite() = runTest {
+        val cache = useCache("acct-1")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                api.setCacheScope("acct-2")
+                return MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\"")
+            }
+        }
+        val page = api.search("kotlin", "stars", 1, "tok")
+        assertEquals(1L, page.items.single().id)
+        assertTrue(cache.isEmpty("acct-1"))
+        assertTrue(cache.isEmpty("acct-2"))
+    }
+
+    @Test fun scopeChangeWhileCachePutSuspendsRemovesStaleEntry() = runTest {
+        val cache = useCache("acct-1")
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        cache.onPut = { _, _ ->
+            entered.complete(Unit)
+            release.await()
+        }
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        val pending = async { api.search("kotlin", "stars", 1, "tok") }
+        entered.await()
+        api.setCacheScope("acct-2")
+        release.complete(Unit)
+        val page = pending.await()
+        assertEquals(1L, page.items.single().id)
+        assertNull(cache.snapshot("acct-1", key))
+        assertNull(cache.snapshot("acct-2", key))
+    }
+
+    @Test fun notModifiedLinkWithoutNextClearsPagination() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\"")
+            .addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        assertTrue(api.search("kotlin", "stars", 1, "tok").hasNext)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(304)
+            .addHeader("Link", "<https://api.github.com/last>; rel=\"last\""))
+        val revalidated = api.search("kotlin", "stars", 1, "tok")
+        assertFalse(revalidated.hasNext)
+        assertEquals(false, cache.snapshot("acct-1", key)?.next)
+    }
+
+    @Test fun notModifiedWithoutLinkKeepsPagination() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\"")
+            .addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        assertTrue(api.search("kotlin", "stars", 1, "tok").hasNext)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        val revalidated = api.search("kotlin", "stars", 1, "tok")
+        assertTrue(revalidated.hasNext)
+        assertEquals(true, cache.snapshot("acct-1", key)?.next)
+    }
+
+    @Test fun transportOversizedResponseThrowsAndRemovesStaleCacheEntry() = runTest {
+        val cache = useCache()
+        val key = CacheKeys.search("kotlin", "stars", 1)
+        server.enqueue(MockResponse().setBody(searchBody(1, "small")).addHeader("ETag", "\"v1\""))
+        api.search("kotlin", "stars", 1, "tok")
+        assertNotNull(cache.snapshot("acct-1", key))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setBody("x".repeat(5 * 1024 * 1024 + 10)))
+        try {
+            api.search("kotlin", "stars", 1, "tok")
+            fail("Expected ResponseTooLargeException")
+        } catch (e: ResponseTooLargeException) {
+            assertEquals("Response too large.", e.message)
+        }
+        assertNull(cache.snapshot("acct-1", key))
+    }
+
+    @Test fun lateCleanupKeepsSameBodyNewerRevision() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val key = CacheKeys.readme("demo", "project", null)
+        cache.seed("acct-1", key, "same")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                cache.seed("acct-1", key, "same")
+                return MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}""")
+            }
+        }
+        assertNull(api.readmeEntry(repo, token = "tok"))
+        val snapshot = cache.snapshot("acct-1", key)
+        assertNotNull(snapshot)
+        assertEquals("same", snapshot?.body)
+    }
+
+    @Test fun lateCleanupDoesNotRemoveNewerCachedBody() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val key = CacheKeys.readme("demo", "project", null)
+        cache.seed("acct-1", key, "old")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                cache.seed("acct-1", key, "new")
+                return MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}""")
+            }
+        }
+        assertNull(api.readmeEntry(repo, token = "tok"))
+        assertEquals("new", cache.snapshot("acct-1", key)?.body)
+    }
+
+    @Test fun cacheCancellationPropagatesToCaller() = runTest {
+        val cache = useCache("acct-1")
+        val sentinel = kotlinx.coroutines.CancellationException("cache put cancelled")
+        cache.onPut = { _, _ -> throw sentinel }
+        server.enqueue(MockResponse().setBody(searchBody(1, "one")).addHeader("ETag", "\"v1\""))
+        val error = runCatching { api.search("kotlin", "stars", 1, "tok") }.exceptionOrNull()
+        assertSame(sentinel, error)
+        assertNull(cache.snapshot("acct-1", CacheKeys.search("kotlin", "stars", 1)))
     }
 }
