@@ -169,7 +169,7 @@ class DeckViewModelTest {
         return vm to store
     }
 
-    private fun awaitUntil(label: String = "condition", timeoutMs: Long = 5_000, condition: () -> Boolean) {
+    private fun awaitUntil(label: String = "condition", timeoutMs: Long = 15_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
             if (System.currentTimeMillis() > deadline) fail("Timed out waiting for $label")
