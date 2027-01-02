@@ -183,6 +183,7 @@ private val BR_RE = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 private val AUTOLINK_HTML_RE = Regex("<((?:https?|mailto):[^>\\s]+)>", RegexOption.IGNORE_CASE)
 private val TAG_RE = Regex("</?[a-zA-Z][^>]*>")
 private val REF_DEF_RE = Regex("^\\s{0,3}\\[([^\\]]+)]:\\s*(\\S+)(?:\\s+[\"'(].*)?\\s*$")
+private val NEWLINE_GAP_RE = Regex("\\s*\\n+\\s*")
 private val SRC_ATTR_RE = Regex("src\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
 private val ALT_ATTR_RE = Regex("alt\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
 
@@ -309,7 +310,13 @@ private fun stripHtmlComments(line: String, open: Boolean): Pair<String, Boolean
 private fun transformInlineMarkup(text: String): String {
     var result = COMMENT_RE.replace(text, "")
     result = IMG_TAG_RE.replace(result) { m -> imgTagMarkdown(m.groupValues[1])?.let { "\n$it\n" } ?: "" }
-    result = A_TAG_RE.replace(result) { m -> "[${m.groupValues[2]}](${m.groupValues[1]})" }
+    result = A_TAG_RE.replace(result) { m ->
+        // Anchors often wrap an <img> and copy across several lines (e.g. sponsor logos).
+        // Collapse to one line so the generated Markdown link stays intact as a single paragraph.
+        val label = m.groupValues[2].replace(NEWLINE_GAP_RE, " ").trim()
+        val href = m.groupValues[1].trim()
+        if (label.isEmpty() || href.isEmpty()) "" else "[$label]($href)"
+    }
     result = SUMMARY_RE.replace(result) { m -> "**${m.groupValues[1].trim()}**" }
     result = BR_RE.replace(result, "\n\n")
     result = AUTOLINK_HTML_RE.replace(result) { m -> val u = m.groupValues[1]; "[$u]($u)" }

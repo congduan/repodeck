@@ -476,12 +476,7 @@ private fun BlockView(block: MdBlock) {
             }
         }
 
-        is MdBlock.Paragraph -> Text(
-            text = inlineText(block.inline),
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurface,
-            lineHeight = 22.sp,
-        )
+        is MdBlock.Paragraph -> ParagraphContent(block.inline)
 
         is MdBlock.CodeBlock -> Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
@@ -726,6 +721,57 @@ private fun MarkdownImage(image: MdImage) {
         else -> Box(
             base.fillMaxWidth().height(110.dp).background(MaterialTheme.colorScheme.surfaceVariant),
         )
+    }
+}
+
+@Composable
+private fun ParagraphContent(inline: List<MdInline>) {
+    val scheme = MaterialTheme.colorScheme
+    if (inline.none { it is MdInline.Image }) {
+        Text(
+            text = inlineText(inline),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurface,
+            lineHeight = 22.sp,
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val texts = mutableListOf<MdInline>()
+        val images = mutableListOf<MdInline.Image>()
+        @Composable
+        fun flushText() {
+            if (texts.isEmpty()) return
+            Text(
+                text = inlineText(texts.toList()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurface,
+                lineHeight = 22.sp,
+            )
+            texts.clear()
+        }
+        @Composable
+        fun flushImages() {
+            if (images.isEmpty()) return
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                images.forEach { image -> MarkdownImage(MdImage(image.alt, image.url, image.link)) }
+            }
+            images.clear()
+        }
+        inline.forEach { node ->
+            if (node is MdInline.Image) {
+                flushText()
+                images += node
+            } else {
+                flushImages()
+                texts += node
+            }
+        }
+        flushText()
+        flushImages()
     }
 }
 

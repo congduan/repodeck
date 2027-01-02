@@ -477,4 +477,35 @@ class MarkdownParserTest {
         assertEquals("p", text)
         assertFalse(text.contains("div"))
     }
+
+    @Test
+    fun multilineHtmlAnchorWithPictureKeepsImageAndLinkTogether() {
+        val md = """
+            <p>
+              <a href="https://depot.dev/x">
+                <div>
+                  <picture>
+                    <source srcset="https://example.com/dark.svg">
+                    <img width="180" src="https://example.com/light.svg" alt="Depot logo">
+                  </picture>
+                </div>
+                <b>Fast remote builds</b>
+              </a>
+            </p>
+        """.trimIndent()
+        val blocks = parse(md).blocks
+        assertEquals(1, blocks.size)
+        val paragraph = blocks.single() as MdBlock.Paragraph
+        val image = paragraph.inline.filterIsInstance<MdInline.Image>().single()
+        assertEquals("Depot logo", image.alt)
+        assertEquals("https://example.com/light.svg", image.url)
+        assertEquals("https://depot.dev/x", image.link)
+        val linkText = paragraph.inline.filterIsInstance<MdInline.Text>()
+            .firstOrNull { it.text.contains("Fast remote builds") }
+        assertNotNull(linkText)
+        assertEquals("https://depot.dev/x", linkText!!.url)
+        val all = plainInline(paragraph.inline)
+        assertFalse(all.contains("]("))
+        assertFalse(all.trim() == "[")
+    }
 }
