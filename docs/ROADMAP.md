@@ -55,6 +55,7 @@ No mock repository metrics, false successful writes, leaked token/private cache,
 
 ### P1 · 候选
 - [ ] **REQ-08** Pull Request 变更文件 Diff 阅读与元数据/CI Checks 状态（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
+  - 已完成 v0.19.0（第一部分）：PR 详情新增 Discussion / Files changed 分段切换，Files changed 分页读取 `GET /repos/{owner}/{repo}/pulls/{number}/files`（按 filename 去重并保留服务端较新条目），文件卡片显示状态徽章（Added / Removed / Modified / Renamed / Copied / Changed / Unchanged）、重命名前路径与 `+N −M` 计数；展开后以等宽字体渲染统一 diff（`+` / `-` / `@@` 高亮，横向滚动、最多 1500 行，超出时提示并可 Open on GitHub；二进制或过大文件无 patch 时显示提示与 Open on GitHub），未登录用户也可查看。新增缓存键与写操作失效、`CodeHighlighter` 的 diff 语言与 token 类型、深浅色调色板；下拉刷新在 Files 页签重载文件第 1 页且失败保留已加载文件，离开或切换 PR 时取消在途文件加载并重置状态。CI checks / statuses 仍未支持，故本项保持未勾选。
 - [ ] **REQ-09** Pull Request Review 审批与显式确认合并（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）
   - 已完成 v0.18.0（评审提交部分）：PR 详情页提供 Review 入口与评审对话框，登录用户可提交 Approve / Request changes / Comment（后两者需正文），提交走 `POST /pulls/{n}/reviews`，服务端返回的评审对象按 id 去重追加到 Reviews 列表并提示「Review submitted」；详见 REQ-11 第六部分。文件级 Diff/Checks 与显式确认合并仍未完成，故本项保持未勾选。
 - [ ] **REQ-10** 新建 Issue 与标签/指派/里程碑展示及仓库内搜索筛选（详见 [docs/REQUIREMENTS.md](REQUIREMENTS.md)）

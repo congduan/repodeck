@@ -794,6 +794,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         var reviewEvent by remember(d.repo.id, work?.number) { mutableStateOf("COMMENT") }
         var reviewBody by remember(d.repo.id, work?.number) { mutableStateOf("") }
         var reviewSeqAtOpen by remember(d.repo.id, work?.number) { mutableStateOf(0L) }
+        var expandedFiles by remember(d.repo.id, work?.number) { mutableStateOf(emptySet<String>()) }
         LaunchedEffect(d.replyPostedSeq) {
             if (d.replyPostedSeq > 0L && replyTarget == d.replyPostedCommentId) {
                 replyTarget = null
@@ -856,11 +857,41 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 d.pullContextError?.let { error ->
                     item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
+                item {
+                    PullSectionBar(d.pullSection, d.pullInfo?.changedFiles ?: d.pullFiles.size, vm::selectPullSection)
+                }
             }
             item { OutlinedButton(onClick = { openExternal(context, work?.htmlUrl ?: release?.htmlUrl) },
                 modifier = Modifier.fillMaxWidth()) { Text("Open on GitHub") } }
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
+            if (isPull && d.pullSection == PullSection.Files) {
+                d.pullFilesError?.let { error ->
+                    item { Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+                if (d.pullFilesLoading && d.pullFiles.isEmpty()) item { PullFilesLoadingCard() }
+                items(d.pullFiles, key = { "file-${it.filename}" }) { file ->
+                    val expanded = file.filename in expandedFiles
+                    PullFileCard(
+                        file = file,
+                        expanded = expanded,
+                        onToggle = {
+                            expandedFiles = if (expanded) expandedFiles - file.filename
+                            else expandedFiles + file.filename
+                        },
+                        onOpenExternal = {
+                            val url = file.blobUrl?.takeIf { it.isNotBlank() }
+                                ?: "${d.repo.htmlUrl.trimEnd('/')}/pull/${work?.number ?: 0}/files"
+                            openExternal(context, url)
+                        },
+                    )
+                }
+                if (!d.pullFilesLoading && !d.pullContextLoading && d.pullFiles.isEmpty() && d.pullFilesError == null) item {
+                    Text("No file changes.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (d.pullFilesNext) item { MoreButton(d.pullFilesLoading) { vm.loadPullFiles(append = true) } }
+            } else {
             markdownCard(bodyState, segmentGap = WorkItemGap)
             if (work != null) item {
                 ReactionBar(summary = work.reactions, mine = d.workReactionsMine,
@@ -989,6 +1020,7 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                     Text("Sign in to comment or edit this item.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
             }
         }
         }

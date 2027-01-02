@@ -566,6 +566,7 @@ class GitHubApi internal constructor(
             cache.remove(scope, CacheKeys.pull(repo.owner.login, repo.name, number))
             cache.removePrefix(scope, CacheKeys.pullReviewsPrefix(repo.owner.login, repo.name, number))
             cache.removePrefix(scope, CacheKeys.pullReviewCommentsPrefix(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.pullFilesPrefix(repo.owner.login, repo.name, number))
             cache.removePrefix(scope, CacheKeys.timelinePrefix(repo.owner.login, repo.name, number))
         }
         return json.decodeFromString(r.body)
@@ -595,6 +596,17 @@ class GitHubApi internal constructor(
         val fetched = fetchCached(
             CacheKeys.pullReviewComments(repo.owner.login, repo.name, number, page),
             repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "comments"),
+            token,
+            pageQuery(page),
+        )
+        val r = fetched.result
+        return Page(json.decodeFromString(r.body), r.next, fetched.fromCache)
+    }
+
+    suspend fun pullFiles(repo: Repo, number: Int, token: String?, page: Int): Page<PullFile> {
+        val fetched = fetchCached(
+            CacheKeys.pullFiles(repo.owner.login, repo.name, number, page),
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "files"),
             token,
             pageQuery(page),
         )

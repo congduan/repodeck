@@ -303,9 +303,97 @@ class CodeHighlighterTest {
         assertEquals("dockerfile", CodeHighlighter.languageForFileName("Dockerfile"))
         assertEquals("shell", CodeHighlighter.languageForFileName("Makefile"))
         assertEquals("markup", CodeHighlighter.languageForFileName("index.html"))
+        assertEquals("diff", CodeHighlighter.languageForFileName("fix.patch"))
+        assertEquals("diff", CodeHighlighter.languageForFileName("a.diff"))
         assertNull(CodeHighlighter.languageForFileName("notes.unknownext"))
         assertNull(CodeHighlighter.languageForFileName(null))
         assertNull(CodeHighlighter.languageForFileName(""))
+    }
+
+    @Test
+    fun diffTokenizationHighlightsMarkersHeadersAndLineOffsets() {
+        val code = listOf(
+            "diff --git a/a.kt b/a.kt",
+            "index 1111111..2222222 100644",
+            "--- a/a.kt",
+            "+++ b/a.kt",
+            "@@ -1,3 +1,4 @@",
+            " context",
+            "-old line",
+            "+new line",
+            "\\ No newline at end of file",
+        ).joinToString("\n")
+        val tokens = CodeHighlighter.tokenize(code, "diff")
+        assertInvariants(code, tokens)
+        val lines = code.lines()
+        val byLine = CodeHighlighter.tokensByLine(code, tokens)
+        assertEquals(lines.size, byLine.size)
+        assertEquals(listOf(CodeToken(0, lines[0].length, CodeTokenKind.COMMENT)), byLine[0])
+        assertEquals(listOf(CodeToken(0, lines[1].length, CodeTokenKind.COMMENT)), byLine[1])
+        assertEquals(listOf(CodeToken(0, lines[2].length, CodeTokenKind.COMMENT)), byLine[2])
+        assertEquals(listOf(CodeToken(0, lines[3].length, CodeTokenKind.COMMENT)), byLine[3])
+        assertEquals(listOf(CodeToken(0, lines[4].length, CodeTokenKind.HUNK)), byLine[4])
+        assertTrue(byLine[5].isEmpty())
+        assertEquals(listOf(CodeToken(0, lines[6].length, CodeTokenKind.REMOVED)), byLine[6])
+        assertEquals(listOf(CodeToken(0, lines[7].length, CodeTokenKind.ADDED)), byLine[7])
+        assertEquals("+new line", lines[7].substring(byLine[7][0].start, byLine[7][0].end))
+        assertEquals(listOf(CodeToken(0, lines[8].length, CodeTokenKind.COMMENT)), byLine[8])
+        assertEquals(CodeHighlighter.tokenize(code, "patch"), tokens)
+    }
+
+    @Test
+    fun diffTokenizationKeepsHunkContentStartingWithTripleDashOrPlus() {
+        val code = listOf(
+            "--- a/a.kt",
+            "+++ b/a.kt",
+            "@@ -1,3 +1,4 @@",
+            "--- comment",
+            "+++ count",
+            " context",
+        ).joinToString("\n")
+        val tokens = CodeHighlighter.tokenize(code, "diff")
+        assertInvariants(code, tokens)
+        val lines = code.lines()
+        val byLine = CodeHighlighter.tokensByLine(code, tokens)
+        assertEquals(lines.size, byLine.size)
+        assertEquals(listOf(CodeToken(0, lines[0].length, CodeTokenKind.COMMENT)), byLine[0])
+        assertEquals(listOf(CodeToken(0, lines[1].length, CodeTokenKind.COMMENT)), byLine[1])
+        assertEquals(listOf(CodeToken(0, lines[2].length, CodeTokenKind.HUNK)), byLine[2])
+        assertEquals(listOf(CodeToken(0, lines[3].length, CodeTokenKind.REMOVED)), byLine[3])
+        assertEquals(listOf(CodeToken(0, lines[4].length, CodeTokenKind.ADDED)), byLine[4])
+        assertTrue(byLine[5].isEmpty())
+    }
+
+    @Test
+    fun diffTokenizationHandlesCrlfAndResetsHunkHeaderStateBetweenFiles() {
+        val code = listOf(
+            "diff --git a/one b/one",
+            "--- a/one",
+            "+++ b/one",
+            "@@ -1 +1 @@",
+            "-old",
+            "diff --git a/two b/two",
+            "--- a/two",
+            "+++ b/two",
+            "@@ -1 +1 @@",
+            "-gone",
+        ).joinToString("\r\n")
+        val tokens = CodeHighlighter.tokenize(code, "diff")
+        assertInvariants(code, tokens)
+        val lines = code.split("\r\n")
+        val byLine = CodeHighlighter.tokensByLine(code, tokens)
+        assertEquals(lines.size, byLine.size)
+        assertEquals(listOf(CodeToken(0, lines[0].length, CodeTokenKind.COMMENT)), byLine[0])
+        assertEquals(listOf(CodeToken(0, lines[1].length, CodeTokenKind.COMMENT)), byLine[1])
+        assertEquals(listOf(CodeToken(0, lines[2].length, CodeTokenKind.COMMENT)), byLine[2])
+        assertEquals(listOf(CodeToken(0, lines[3].length, CodeTokenKind.HUNK)), byLine[3])
+        assertEquals(listOf(CodeToken(0, lines[4].length, CodeTokenKind.REMOVED)), byLine[4])
+        assertEquals(listOf(CodeToken(0, lines[5].length, CodeTokenKind.COMMENT)), byLine[5])
+        assertEquals(listOf(CodeToken(0, lines[6].length, CodeTokenKind.COMMENT)), byLine[6])
+        assertEquals(listOf(CodeToken(0, lines[7].length, CodeTokenKind.COMMENT)), byLine[7])
+        assertEquals(listOf(CodeToken(0, lines[8].length, CodeTokenKind.HUNK)), byLine[8])
+        assertEquals(listOf(CodeToken(0, lines[9].length, CodeTokenKind.REMOVED)), byLine[9])
+        assertTrue(tokens.none { code.substring(it.start, it.end).contains('\r') || code.substring(it.start, it.end).contains('\n') })
     }
 
     @Test

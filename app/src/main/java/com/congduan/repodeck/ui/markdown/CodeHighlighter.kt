@@ -1,6 +1,6 @@
 package com.congduan.repodeck.ui.markdown
 
-enum class CodeTokenKind { KEYWORD, STRING, NUMBER, COMMENT, ANNOTATION, TAG, ATTRIBUTE, KEY, LITERAL, FUNCTION }
+enum class CodeTokenKind { KEYWORD, STRING, NUMBER, COMMENT, ANNOTATION, TAG, ATTRIBUTE, KEY, LITERAL, FUNCTION, ADDED, REMOVED, HUNK }
 
 data class CodeToken(val start: Int, val end: Int, val kind: CodeTokenKind)
 
@@ -36,7 +36,7 @@ object CodeHighlighter {
         "toml" to "config", "ini" to "config", "properties" to "config", "config" to "config",
         "md" to "markdown", "markdown" to "markdown",
         "dockerfile" to "dockerfile",
-        "diff" to "plain", "patch" to "plain", "plain" to "plain",
+        "diff" to "diff", "patch" to "diff", "plain" to "plain",
     )
 
     private val specialFileNames: Map<String, String> = mapOf(
@@ -78,6 +78,7 @@ object CodeHighlighter {
         return when (lang) {
             "plain", "markdown" -> emptyList()
             "markup" -> tokenizeMarkup(code)
+            "diff" -> tokenizeDiff(code)
             else -> tokenizeCode(code, lang)
         }
     }
@@ -142,6 +143,45 @@ object CodeHighlighter {
             }
         }
         return ans
+    }
+
+    // ---- unified diff ----
+
+    private fun diffLineKind(code: String, start: Int, inHunk: Boolean): CodeTokenKind? = when {
+        !inHunk && (code.startsWith("index ", start) ||
+            code.startsWith("--- ", start) ||
+            code.startsWith("+++ ", start)) -> CodeTokenKind.COMMENT
+        code.startsWith("diff --git", start) -> CodeTokenKind.COMMENT
+        code.startsWith("\\ No newline at end of file", start) -> CodeTokenKind.COMMENT
+        code.startsWith("@@", start) -> CodeTokenKind.HUNK
+        code.startsWith("+", start) -> CodeTokenKind.ADDED
+        code.startsWith("-", start) -> CodeTokenKind.REMOVED
+        else -> null
+    }
+
+    private fun tokenizeDiff(code: String): List<CodeToken> {
+        val n = code.length
+        val out = ArrayList<CodeToken>()
+        var lineStart = 0
+        var i = 0
+        var inHunk = false
+        while (i <= n) {
+            if (i == n || code[i] == '\n' || code[i] == '\r') {
+                if (i > lineStart) {
+                    val kind = diffLineKind(code, lineStart, inHunk)
+                    if (kind != null) out.add(CodeToken(lineStart, i, kind))
+                    if (code.startsWith("diff --git", lineStart)) inHunk = false
+                    if (kind == CodeTokenKind.HUNK) inHunk = true
+                }
+                if (i == n) break
+                if (code[i] == '\r' && i + 1 < n && code[i + 1] == '\n') i++
+                i++
+                lineStart = i
+            } else {
+                i++
+            }
+        }
+        return out
     }
 
     // ---- markup family ----

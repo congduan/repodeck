@@ -2,7 +2,24 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.19.0] - 2027-01-03
+
+### Added
+- Pull request "Files changed" tab (REQ-08 part one). The PR detail screen has a Discussion / Files changed section switcher; Files changed reads paginated `GET /repos/{owner}/{repo}/pulls/{number}/files` (deduplicating pages by filename and keeping the newer server entry), renders a card per file with a status badge (Added / Removed / Modified / Renamed / Copied / Changed / Unchanged), rename source (`previous_filename → filename`) and `+N −M` counts, and expands to a horizontally scrollable, virtualized unified diff with `+` / `-` / `@@` highlighting capped at 1500 lines (long lines wrap into bounded continuation rows, and truncation shows a notice plus Open on GitHub). Binary or too-large files without a `patch` show a hint and Open on GitHub; signed-out users can view files as well.
+
+### Changed
+- `Models.kt` adds `PullFile`. `CacheKeys` adds `pullFiles` and `pullFilesPrefix`. `GitHubApi` adds cached `pullFiles(repo, number, token, page)` and invalidates that pull request's cached file pages in the current scope after `updateWork`.
+- `CodeHighlighter` adds `ADDED`, `REMOVED` and `HUNK` token kinds, maps `diff` / `patch` (and `.diff` / `.patch` file names) to a new unified diff tokenizer, and `CodePalette` adds light/dark colors for the three kinds.
+- `DeckViewModel` adds `PullSection`, selection-scoped pull file state and a cancelable `pullFilesPageJob`. Selecting Files loads page 1 once; pagination appends without duplicates; failures record `pullFilesError` while keeping loaded files; pull-to-refresh reloads page 1 in the Files section without clearing files on failure; leaving or switching pulls cancels in-flight file loads and resets the new fields.
+- `RepoDeckApp` adds the section bar and Files changed list; in Files mode discussion-only blocks are hidden while the PR title, section bar, Open on GitHub and write notices remain visible. New `PullFiles.kt` holds the section bar, file card, diff viewer and loading card.
+
+### Tests
+- `GitHubApiTest` gains 3 cases: paginated files endpoint path/query/Authorization header and `PullFile` parsing (including `previous_filename`, `blob_url` and null `patch`), cached second call reused via 304 revalidation, and `updateWork` invalidating the pull files prefix only in its own scope for that pull request.
+- `CodeHighlighterTest` gains 3 cases: unified diff tokenization covering added/removed/hunk/header lines, full-line spans, multi-line offsets and `tokensByLine` alignment, hunk content lines starting with `---` / `+++` staying inside the hunk (regression for header detection), CRLF input with hunk header-state reset between files, plus `.patch` / `.diff` file-name detection. `CodeLinesTest` gains 1 case asserting a 10,000-character diff line is split into bounded continuation rows with its highlight spans preserved.
+- `DeckViewModelTest` gains 7 cases: selecting Files loads page 1 once across section switches, pagination appends without duplicates while keeping the newer server entry, failure sets `pullFilesError` and keeps loaded files, switching pulls resets files and ignores a late previous response, `back()` cancels an in-flight files load and clears state, signed-out users can load files, and pull-to-refresh reloads page 1 while a failed refresh keeps loaded files.
+
+### Docs
+- README (English and Chinese), `docs/ROADMAP.md` (REQ-08 part one note, item stays open for checks/statuses) and the project website describe the PR Files changed tab and its diff viewer, and note that CI checks/statuses and explicit merge confirmations are not supported yet.
 
 ## [0.18.0] - 2027-01-02
 

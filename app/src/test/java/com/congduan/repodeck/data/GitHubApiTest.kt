@@ -956,6 +956,82 @@ class GitHubApiTest {
         assertNotNull(cache.snapshot("guest", CacheKeys.pullReviewComments("demo", "project", 7, 3)))
     }
 
+    @Test fun pullFilesUsesPagedEndpointAndParsesFields() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """[
+              {"filename":"src/New.kt","status":"renamed","additions":3,"deletions":1,"changes":4,"patch":"@@ -1 +1 @@\n-old\n+new","previous_filename":"src/Old.kt","blob_url":"https://github.com/demo/project/blob/main/src/New.kt"},
+              {"filename":"img.png","status":"modified","additions":0,"deletions":0,"changes":0,"patch":null}
+            ]"""
+        ).addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        val page = api.pullFiles(repo, 7, "tok", 2)
+        assertTrue(page.hasNext)
+        assertEquals(2, page.items.size)
+        val renamed = page.items[0]
+        assertEquals("src/New.kt", renamed.filename)
+        assertEquals("renamed", renamed.status)
+        assertEquals(3, renamed.additions)
+        assertEquals(1, renamed.deletions)
+        assertEquals(4, renamed.changes)
+        assertEquals("@@ -1 +1 @@\n-old\n+new", renamed.patch)
+        assertEquals("src/Old.kt", renamed.previousFilename)
+        assertEquals("https://github.com/demo/project/blob/main/src/New.kt", renamed.blobUrl)
+        val binary = page.items[1]
+        assertEquals("img.png", binary.filename)
+        assertNull(binary.patch)
+        assertNull(binary.previousFilename)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/pulls/7/files", req.requestUrl!!.encodedPath)
+        assertEquals("2", req.requestUrl!!.queryParameter("page"))
+        assertEquals("30", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+        assertNotNull(cache.snapshot("acct-1", CacheKeys.pullFiles("demo", "project", 7, 2)))
+    }
+
+    @Test fun pullFilesCachedResponseReusedOn304() = runTest {
+        useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val body = """[{"filename":"a.txt","status":"modified","additions":1,"deletions":0,"changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]"""
+        server.enqueue(MockResponse().setBody(body).addHeader("ETag", "\"f1\""))
+        val first = api.pullFiles(repo, 7, "tok", 1)
+        assertEquals("a.txt", first.items.single().filename)
+        assertFalse(first.fromCache)
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+
+        server.enqueue(MockResponse().setResponseCode(304))
+        val second = api.pullFiles(repo, 7, "tok", 1)
+        assertEquals("a.txt", second.items.single().filename)
+        assertFalse(second.fromCache)
+        assertEquals("\"f1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun updateWorkInvalidatesPullFilesPrefixOnlyInOwnScope() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "app", "demo/app", User("demo"), htmlUrl = "https://github.com/demo/app")
+        val files7p1 = CacheKeys.pullFiles("demo", "app", 7, 1)
+        val files7p2 = CacheKeys.pullFiles("demo", "app", 7, 2)
+        val files8p1 = CacheKeys.pullFiles("demo", "app", 8, 1)
+        val otherRepo = CacheKeys.pullFiles("demo", "other", 7, 1)
+        listOf(files7p1, files7p2, files8p1, otherRepo).forEach { cache.seed("acct-1", it, "[]") }
+        cache.seed("acct-2", files7p1, "[]")
+
+        server.enqueue(MockResponse().setBody(
+            """{"id":11,"number":7,"title":"Fixed","state":"closed","html_url":"https://github.com/demo/app/pull/7"}"""))
+        api.updateWork(repo, pull = true, number = 7, token = "tok", state = "closed")
+
+        assertNull(cache.snapshot("acct-1", files7p1))
+        assertNull(cache.snapshot("acct-1", files7p2))
+        assertNotNull(cache.snapshot("acct-1", files8p1))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+        assertNotNull(cache.snapshot("acct-2", files7p1))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullFilesPrefix("demo", "app", 7)))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.pullFilesPrefix("demo", "app", 8)))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.pullFilesPrefix("demo", "other", 7)))
+    }
+
     @Test fun timelineFetchesFirstPageWithHundredItemsAndParsesPayloads() = runTest {
         val cache = useCache("guest")
         val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")

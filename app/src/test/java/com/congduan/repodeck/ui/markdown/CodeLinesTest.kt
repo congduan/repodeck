@@ -22,6 +22,9 @@ class CodeLinesTest {
         key = Color(0xFF0550AE),
         literal = Color(0xFF0550AE),
         function = Color(0xFF6639BA),
+        added = Color(0xFF116329),
+        removed = Color(0xFFB31D28),
+        hunk = Color(0xFF0550AE),
     )
 
     @Test
@@ -170,6 +173,21 @@ class CodeLinesTest {
             assertFalse(Character.isHighSurrogate(s.last()))
             assertFalse(Character.isLowSurrogate(s.first()))
         }
+    }
+
+    @Test
+    fun chunkCodeLinesBoundsVeryLongDiffLineRows() {
+        val longLine = "+" + "x".repeat(10_000)
+        val patch = "@@ -1 +1 @@\n-old\n$longLine"
+        val highlighted = highlightCodeLines(patch, "diff", palette, maxLines = 1500)
+        assertEquals(3, highlighted.lines.size)
+        val rows = chunkCodeLines(highlighted.lines)
+        assertEquals(listOf(1, 2, 3), rows.take(3).map { it.lineNumber })
+        assertTrue(rows.drop(3).all { it.lineNumber == null })
+        assertTrue(rows.all { it.text.length <= 200 })
+        assertTrue(rows.all { visualWidthUnits(it.text.text) <= 400 })
+        assertEquals(longLine, rows.drop(2).joinToString("") { it.text.text })
+        assertTrue(rows.drop(2).all { row -> row.text.spanStyles.any { it.item.color == palette.added } })
     }
 
     @Test

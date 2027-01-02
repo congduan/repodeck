@@ -23,6 +23,9 @@ data class CodePalette(
     val key: Color,
     val literal: Color,
     val function: Color,
+    val added: Color,
+    val removed: Color,
+    val hunk: Color,
 )
 
 private val LightCodePalette = CodePalette(
@@ -36,6 +39,9 @@ private val LightCodePalette = CodePalette(
     key = Color(0xFF0550AE),
     literal = Color(0xFF0550AE),
     function = Color(0xFF6639BA),
+    added = Color(0xFF116329),
+    removed = Color(0xFFB31D28),
+    hunk = Color(0xFF0550AE),
 )
 
 private val DarkCodePalette = CodePalette(
@@ -49,6 +55,9 @@ private val DarkCodePalette = CodePalette(
     key = Color(0xFF79C0FF),
     literal = Color(0xFF79C0FF),
     function = Color(0xFFD2A8FF),
+    added = Color(0xFF7EE787),
+    removed = Color(0xFFFF7B72),
+    hunk = Color(0xFF79C0FF),
 )
 
 @Composable
@@ -68,6 +77,9 @@ private fun styleFor(kind: CodeTokenKind, palette: CodePalette): SpanStyle = whe
     CodeTokenKind.KEY -> SpanStyle(color = palette.key)
     CodeTokenKind.LITERAL -> SpanStyle(color = palette.literal)
     CodeTokenKind.FUNCTION -> SpanStyle(color = palette.function)
+    CodeTokenKind.ADDED -> SpanStyle(color = palette.added)
+    CodeTokenKind.REMOVED -> SpanStyle(color = palette.removed)
+    CodeTokenKind.HUNK -> SpanStyle(color = palette.hunk)
 }
 
 private fun buildHighlighted(text: String, tokens: List<CodeToken>, palette: CodePalette): AnnotatedString {

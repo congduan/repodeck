@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 
 enum class Destination { Discover, Repositories, Stars, Inbox, Account }
 enum class DetailTab { Overview, Code, Issues, Pulls, Releases }
+enum class PullSection { Discussion, Files }
 
 data class DetailState(
     val repo: Repo,
@@ -67,6 +68,12 @@ data class DetailState(
     val timeline: List<TimelineEvent> = emptyList(),
     val pullContextLoading: Boolean = false,
     val pullContextError: String? = null,
+    val pullSection: PullSection = PullSection.Discussion,
+    val pullFiles: List<PullFile> = emptyList(),
+    val pullFilesPage: Int = 1,
+    val pullFilesNext: Boolean = false,
+    val pullFilesLoading: Boolean = false,
+    val pullFilesError: String? = null,
     val writeBusy: Boolean = false,
     val writeError: String? = null,
     val writeNotice: String? = null,
@@ -173,6 +180,7 @@ class DeckViewModel(
     private var pullContextJob: Job? = null
     private var reviewsPageJob: Job? = null
     private var reviewCommentsPageJob: Job? = null
+    private var pullFilesPageJob: Job? = null
     private var profileJob: Job? = null
     private var accountJob: Job? = null
     private val vaultLock = Mutex()
@@ -587,6 +595,8 @@ class DeckViewModel(
             reviewsLoading = false, reviewComments = emptyList(),
             reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
             timeline = emptyList(), pullContextLoading = false, pullContextError = null,
+            pullSection = PullSection.Discussion, pullFiles = emptyList(), pullFilesPage = 1,
+            pullFilesNext = false, pullFilesLoading = false, pullFilesError = null,
             writeBusy = false, writeError = null, writeNotice = null, error = null,
             refsOpen = false, refsLoading = false, loading = false,
             path = cached?.path ?: "", entries = cached?.entries ?: emptyList(),
@@ -721,7 +731,9 @@ class DeckViewModel(
                     pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
                     reviewsLoading = false, reviewComments = emptyList(),
                     reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
-                    timeline = emptyList(), pullContextLoading = false, pullContextError = null)) }
+                    timeline = emptyList(), pullContextLoading = false, pullContextError = null,
+                    pullSection = PullSection.Discussion, pullFiles = emptyList(), pullFilesPage = 1,
+                    pullFilesNext = false, pullFilesLoading = false, pullFilesError = null)) }
             }
             !linkRoot && d.selectedRelease != null -> {
                 selectionJob?.cancel()
@@ -762,7 +774,7 @@ class DeckViewModel(
                         writeError = null, writeNotice = null, commentsLoading = false, refsLoading = false,
                         workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                         reviewCommentsLoading = false, reviewsLoading = false,
-                        pullContextLoading = false, selectionRefreshing = false,
+                        pullContextLoading = false, pullFilesLoading = false, selectionRefreshing = false,
                         error = null)
                     mutable.update { it.copy(detail = visible, error = null,
                         detailStack = stack.dropLast(1)) }
@@ -790,9 +802,33 @@ class DeckViewModel(
             reviewsLoading = false, reviewComments = emptyList(),
             reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
             timeline = emptyList(), pullContextLoading = false, pullContextError = null,
+            pullSection = PullSection.Discussion, pullFiles = emptyList(), pullFilesPage = 1,
+            pullFilesNext = false, pullFilesLoading = false, pullFilesError = null,
             writeBusy = false, writeError = null, writeNotice = null, linkEntry = false)) }
         loadComments(item.number, append = false)
         if (isPull) loadPullContext(item, pull = true)
+    }
+
+    fun selectPullSection(section: PullSection) {
+        val d = state.value.detail ?: return
+        val work = d.selectedWork ?: return
+        val repoId = d.repo.id
+        val number = work.number
+        var changed = false
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
+                changed = true
+                s.copy(detail = cur.copy(pullSection = section, pullFilesError = null))
+            } else s
+        }
+        if (!changed) return
+        if (section == PullSection.Files) {
+            val cur = state.value.detail ?: return
+            if (cur.pullFiles.isEmpty() && !cur.pullFilesLoading && !cur.pullContextLoading) {
+                loadPullFiles(append = false)
+            }
+        }
     }
 
     fun showRelease(release: Release) {
@@ -820,6 +856,7 @@ class DeckViewModel(
         val releaseId = release?.id
         val writeGen = writeGeneration
         val pull = work != null && (work.pullRequest != null || d.tab == DetailTab.Pulls)
+        val reloadFiles = pull && (d.pullSection == PullSection.Files || d.pullFiles.isNotEmpty())
         mutable.update { s ->
             val cur = s.detail
             if (cur?.repo?.id == repoId && cur.selectedWork?.number == number &&
@@ -865,6 +902,7 @@ class DeckViewModel(
                     commentJob?.cancel()
                     loadCommentsInternal(number, append = false, expectedWriteGeneration = writeGen)
                     val commentsJob = commentJob
+                    val filesJobBefore = pullFilesPageJob
                     var pullJob: Job? = null
                     if (pull) {
                         loadPullContext(work, pull = true, keepExisting = true)
@@ -872,6 +910,17 @@ class DeckViewModel(
                     }
                     commentsJob?.join()
                     pullJob?.join()
+                    if (reloadFiles && epoch == sessionEpoch) {
+                        val contextStartedFiles = pullFilesPageJob !== filesJobBefore
+                        pullFilesPageJob?.join()
+                        if (!contextStartedFiles) {
+                            val cur = state.value.detail
+                            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
+                                loadPullFiles(append = false)
+                                pullFilesPageJob?.join()
+                            }
+                        }
+                    }
                     if (pull) {
                         val cur = state.value.detail
                         if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
@@ -1023,6 +1072,8 @@ class DeckViewModel(
 
     /** Test hook: true once the last write job has completed; a cancelled job reports completed only after it finishes unwinding. */
     internal fun writeJobFinished(): Boolean = writeJob?.isCompleted ?: true
+
+    internal fun pullFilesJobFinished(): Boolean = pullFilesPageJob?.isCompleted ?: true
 
     private fun launchWrite(notice: String, block: suspend (Repo, String) -> Unit) {
         val auth = token ?: return
@@ -1255,6 +1306,8 @@ class DeckViewModel(
                     reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                     reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
                     timeline = emptyList(),
+                    pullSection = PullSection.Discussion, pullFiles = emptyList(), pullFilesPage = 1,
+                    pullFilesNext = false, pullFilesLoading = false, pullFilesError = null,
                 )) else s
         }
         val genAtStart = writeGeneration
@@ -1322,6 +1375,14 @@ class DeckViewModel(
                     ))
                     } else s
                 }
+                if (epoch == sessionEpoch) {
+                    val after = state.value.detail
+                    if (after?.repo?.id == repoId && after.selectedWork?.number == number &&
+                        after.pullSection == PullSection.Files && after.pullFiles.isEmpty() &&
+                        !after.pullFilesLoading && !after.pullContextLoading) {
+                        loadPullFiles(append = false)
+                    }
+                }
             } catch (e: CancellationException) {
                 if (epoch == sessionEpoch && coroutineContext[Job] === pullContextJob) {
                     mutable.update { s ->
@@ -1349,6 +1410,7 @@ class DeckViewModel(
         pullContextJob?.cancel()
         reviewsPageJob?.cancel()
         reviewCommentsPageJob?.cancel()
+        pullFilesPageJob?.cancel()
     }
 
     /** Reloads PR context after a write changed the selected pull request (state, title or body). */
@@ -1482,6 +1544,66 @@ class DeckViewModel(
                         s.copy(detail = cur.copy(
                             reviewCommentsLoading = false,
                             pullContextError = cur.pullContextError ?: message(e),
+                        ))
+                    else s
+                }
+            }
+        }
+    }
+
+    fun loadPullFiles(append: Boolean = false) {
+        val d = state.value.detail ?: return
+        val work = d.selectedWork ?: return
+        if (work.pullRequest == null && d.tab != DetailTab.Pulls) return
+        if (d.pullContextLoading || d.pullFilesLoading) return
+        if (append && !d.pullFilesNext) return
+        val auth = token
+        val epoch = sessionEpoch
+        val repoId = d.repo.id
+        val repo = d.repo
+        val number = work.number
+        val page = if (append) d.pullFilesPage + 1 else 1
+        pullFilesPageJob?.cancel()
+        mutable.update { s ->
+            val cur = s.detail
+            if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                s.copy(detail = cur.copy(pullFilesLoading = true, pullFilesError = null))
+            else s
+        }
+        pullFilesPageJob = viewModelScope.launch {
+            try {
+                val r = api.pullFiles(repo, number, auth, page)
+                if (epoch == sessionEpoch && coroutineContext[Job] === pullFilesPageJob) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
+                        val merged = LinkedHashMap<String, PullFile>()
+                        (if (append) cur.pullFiles else emptyList()).forEach { merged[it.filename] = it }
+                        r.items.forEach { merged[it.filename] = it }
+                        s.copy(detail = cur.copy(
+                            pullFiles = merged.values.toList(),
+                            pullFilesLoading = false,
+                            pullFilesPage = page,
+                            pullFilesNext = r.hasNext,
+                        ))
+                    } else s
+                }
+            } catch (e: CancellationException) {
+                if (epoch == sessionEpoch && coroutineContext[Job] === pullFilesPageJob) {
+                    mutable.update { s ->
+                        val cur = s.detail
+                        if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                            s.copy(detail = cur.copy(pullFilesLoading = false))
+                        else s
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (epoch == sessionEpoch && coroutineContext[Job] === pullFilesPageJob) mutable.update { s ->
+                    val cur = s.detail
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number)
+                        s.copy(detail = cur.copy(
+                            pullFilesLoading = false,
+                            pullFilesError = message(e),
                         ))
                     else s
                 }

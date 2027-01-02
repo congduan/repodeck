@@ -140,6 +140,9 @@ class DeckViewModelTest {
         handlers["/repos/demo/sample/pulls/7/comments"] = {
             json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z"}]""")
         }
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            json("""[{"filename":"a.txt","status":"modified","additions":1,"deletions":0,"changes":1,"patch":"@@ -1 +1 @@\n-old\n+new"}]""")
+        }
         handlers["/repos/demo/sample/issues/7/timeline"] = {
             json("""[{"event":"merged","actor":{"login":"alice"},"created_at":"2027-01-01T12:00:00Z"}]""")
         }
@@ -2640,6 +2643,295 @@ class DeckViewModelTest {
         assertEquals(2L, reply.inReplyToId)
         assertTrue(d.reviewCommentReactionsMine[900L]?.contains("heart") == true)
         assertNull(d.writeError)
+    }
+
+    @Test
+    fun selectFilesLoadsPageOneOnceAndSwitchingBackKeepsFiles() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            json("""[{"filename":"a.txt","status":"modified","additions":2,"deletions":1,"changes":3,"patch":"@@ -1 +1 @@\n-old\n+new"}]""")
+        }
+        openSamplePull(vm)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files loaded") {
+            val d = vm.state.value.detail
+            d?.pullSection == PullSection.Files && !d.pullFilesLoading &&
+                d.pullFiles.map { it.filename } == listOf("a.txt")
+        }
+        assertEquals(1, requests.count { it.path == "/repos/demo/sample/pulls/7/files" })
+        vm.selectPullSection(PullSection.Discussion)
+        awaitUntil("discussion selected") { vm.state.value.detail?.pullSection == PullSection.Discussion }
+        assertEquals(1, vm.state.value.detail?.pullFiles?.size)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files selected again") {
+            val d = vm.state.value.detail
+            d?.pullSection == PullSection.Files && !d.pullFilesLoading
+        }
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, requests.count { it.path == "/repos/demo/sample/pulls/7/files" })
+    }
+
+    @Test
+    fun loadPullFilesAppendDeduplicatesPagesKeepingNewerEntry() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/files"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[
+                    {"filename":"a.txt","status":"modified","additions":1,"deletions":0,"changes":1},
+                    {"filename":"b.txt","status":"modified","additions":1,"deletions":0,"changes":1}
+                ]""").addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> json("""[
+                    {"filename":"b.txt","status":"modified","additions":9,"deletions":2,"changes":11},
+                    {"filename":"c.txt","status":"added","additions":4,"deletions":0,"changes":4}
+                ]""")
+            }
+        }
+        openSamplePull(vm)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files page 1 loaded") {
+            val d = vm.state.value.detail
+            d?.pullFiles?.map { it.filename } == listOf("a.txt", "b.txt") &&
+                d.pullFilesNext && !d.pullFilesLoading
+        }
+        vm.loadPullFiles(append = true)
+        awaitUntil("files page 2 appended") {
+            val d = vm.state.value.detail
+            d?.pullFiles?.map { it.filename } == listOf("a.txt", "b.txt", "c.txt") &&
+                d.pullFilesPage == 2 && !d.pullFilesNext && !d.pullFilesLoading
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(9, d.pullFiles.single { it.filename == "b.txt" }.additions)
+        assertEquals(3, d.pullFiles.map { it.filename }.distinct().size)
+        assertEquals(2, requests.count { it.path == "/repos/demo/sample/pulls/7/files" })
+    }
+
+    @Test
+    fun pullFilesFailureSetsErrorAndKeepsExistingFiles() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/files"] = { request ->
+            when (request.requestUrl?.queryParameter("page")) {
+                "1" -> json("""[{"filename":"a.txt","status":"modified","additions":1,"deletions":0,"changes":1}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+                else -> json("""{"message":"failed"}""", 500)
+            }
+        }
+        openSamplePull(vm)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files page 1 loaded") {
+            val d = vm.state.value.detail
+            d?.pullFiles?.map { it.filename } == listOf("a.txt") &&
+                d.pullFilesNext && !d.pullFilesLoading
+        }
+        vm.loadPullFiles(append = true)
+        awaitUntil("files page 2 failed") {
+            val d = vm.state.value.detail
+            d?.pullFilesLoading == false && d.pullFilesError != null
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf("a.txt"), d.pullFiles.map { it.filename })
+        assertEquals(1, d.pullFilesPage)
+        assertTrue(d.pullFilesNext)
+    }
+
+    @Test
+    fun switchingPullResetsFilesAndIgnoresLatePreviousResponse() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val filesStarted = CountDownLatch(1)
+        val releaseFiles = CountDownLatch(1)
+        val filesAnswered = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[
+                {"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}},
+                {"id":101,"number":8,"title":"Other","state":"open","html_url":"https://github.com/demo/sample/pull/8","pull_request":{}}
+            ]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":101,"number":8,"title":"Other","state":"open","html_url":"https://github.com/demo/sample/pull/8","pull_request":{}}""")
+        }
+        handlers["/repos/demo/sample/pulls/8"] = {
+            json("""{"number":8,"state":"open","merged":false,"draft":false,"head":{"ref":"feature/y"},"base":{"ref":"main"},"additions":1,"deletions":0,"changed_files":1}""")
+        }
+        handlers["/repos/demo/sample/pulls/8/reviews"] = { json("[]") }
+        handlers["/repos/demo/sample/pulls/8/comments"] = { json("[]") }
+        handlers["/repos/demo/sample/issues/8/timeline"] = { json("[]") }
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            filesStarted.countDown()
+            try {
+                assertTrue("files response not released", releaseFiles.await(5, TimeUnit.SECONDS))
+            } finally {
+                releaseFiles.countDown()
+            }
+            val response = json("""[{"filename":"late.txt","status":"added","additions":1,"deletions":0,"changes":1}]""")
+            filesAnswered.countDown()
+            response
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.map { it.number } == listOf(7, 8) && !d.loading
+        }
+        val work7 = vm.state.value.detail!!.work.single { it.number == 7 }
+        val work8 = vm.state.value.detail!!.work.single { it.number == 8 }
+        vm.showWork(work7)
+        awaitUntil("pull 7 context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.pullReviews.isNotEmpty()
+        }
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files request started") { filesStarted.count == 0L }
+        try {
+            assertTrue(vm.back())
+            assertEquals(PullSection.Discussion, vm.state.value.detail?.pullSection)
+            vm.showWork(work8)
+            awaitUntil("pull 8 context loaded") {
+                val d = vm.state.value.detail
+                d?.selectedWork?.number == 8 && !d.pullContextLoading && !d.commentsLoading
+            }
+            releaseFiles.countDown()
+            assertTrue("files response not answered", filesAnswered.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseFiles.countDown()
+        }
+        awaitUntil("cancelled files job finished") { vm.pullFilesJobFinished() }
+        val d = vm.state.value.detail!!
+        assertEquals(8, d.selectedWork?.number)
+        assertEquals(PullSection.Discussion, d.pullSection)
+        assertTrue(d.pullFiles.isEmpty())
+        assertFalse(d.pullFilesLoading)
+        assertNull(d.pullFilesError)
+    }
+
+    @Test
+    fun backCancelsInFlightFilesLoadAndClearsState() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val filesStarted = CountDownLatch(1)
+        val releaseFiles = CountDownLatch(1)
+        val filesAnswered = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            filesStarted.countDown()
+            try {
+                assertTrue("files response not released", releaseFiles.await(5, TimeUnit.SECONDS))
+            } finally {
+                releaseFiles.countDown()
+            }
+            val response = json("""[{"filename":"late.txt","status":"added","additions":1,"deletions":0,"changes":1}]""")
+            filesAnswered.countDown()
+            response
+        }
+        openSamplePull(vm)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files request started") {
+            filesStarted.count == 0L && vm.state.value.detail?.pullFilesLoading == true
+        }
+        try {
+            assertTrue(vm.back())
+            val cleared = vm.state.value.detail!!
+            assertNull(cleared.selectedWork)
+            assertEquals(PullSection.Discussion, cleared.pullSection)
+            assertTrue(cleared.pullFiles.isEmpty())
+            assertFalse(cleared.pullFilesLoading)
+            assertNull(cleared.pullFilesError)
+            releaseFiles.countDown()
+            assertTrue("files response not answered", filesAnswered.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseFiles.countDown()
+        }
+        awaitUntil("cancelled files job finished") { vm.pullFilesJobFinished() }
+        val d = vm.state.value.detail!!
+        assertNull(d.selectedWork)
+        assertTrue(d.pullFiles.isEmpty())
+        assertFalse(d.pullFilesLoading)
+        assertNull(d.pullFilesError)
+    }
+
+    @Test
+    fun signedOutUserCanLoadPullFiles() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm()
+        awaitInitialIdle(vm)
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            json("""[{"filename":"a.txt","status":"modified","additions":2,"deletions":1,"changes":3,"patch":"@@ -1 +1 @@\n-old\n+new"}]""")
+        }
+        assertTrue(vm.openInternalLink("https://github.com/demo/sample/pull/7"))
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.pullInfo != null
+        }
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files loaded signed out") {
+            val d = vm.state.value.detail
+            d?.pullSection == PullSection.Files && !d.pullFilesLoading &&
+                d.pullFiles.map { it.filename } == listOf("a.txt")
+        }
+        assertTrue(requests.none { it.path == "/repos/demo/sample/pulls/7/files" && it.auth != null })
+    }
+
+    @Test
+    fun refreshSelectedInFilesReloadsPageOneAndKeepsFilesOnFailure() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        val filesFail = java.util.concurrent.atomic.AtomicBoolean(false)
+        handlers["/repos/demo/sample/pulls/7/files"] = {
+            if (filesFail.get()) {
+                json("""{"message":"failed"}""", 500)
+            } else {
+                json("""[{"filename":"a.txt","status":"modified","additions":1,"deletions":0,"changes":1}]""")
+            }
+        }
+        openSamplePull(vm)
+        vm.selectPullSection(PullSection.Files)
+        awaitUntil("files loaded") {
+            val d = vm.state.value.detail
+            d?.pullSection == PullSection.Files && !d.pullFilesLoading &&
+                d.pullFiles.map { it.filename } == listOf("a.txt")
+        }
+        val beforeRefresh = requests.count { it.path == "/repos/demo/sample/pulls/7/files" }
+        vm.refreshSelected()
+        awaitUntil("files reloaded on refresh") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false &&
+                requests.count { it.path == "/repos/demo/sample/pulls/7/files" } > beforeRefresh &&
+                !d.pullFilesLoading
+        }
+        assertEquals(1, vm.state.value.detail!!.pullFiles.size)
+        assertNull(vm.state.value.detail!!.pullFilesError)
+
+        filesFail.set(true)
+        val beforeFailure = requests.count { it.path == "/repos/demo/sample/pulls/7/files" }
+        vm.refreshSelected()
+        awaitUntil("files refresh failure recorded") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false &&
+                requests.count { it.path == "/repos/demo/sample/pulls/7/files" } > beforeFailure &&
+                !d.pullFilesLoading && d.pullFilesError != null
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf("a.txt"), d.pullFiles.map { it.filename })
+        assertNotNull(d.pullFilesError)
     }
 
     private fun openSamplePull(vm: DeckViewModel) {

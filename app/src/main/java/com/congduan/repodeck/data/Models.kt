@@ -145,6 +145,18 @@ data class PullReviewComment(
 )
 
 @Serializable
+data class PullFile(
+    val filename: String = "",
+    val status: String = "",
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val changes: Int = 0,
+    val patch: String? = null,
+    @SerialName("previous_filename") val previousFilename: String? = null,
+    @SerialName("blob_url") val blobUrl: String? = null,
+)
+
+@Serializable
 data class RenameInfo(
     val from: String? = null,
     val to: String? = null,
