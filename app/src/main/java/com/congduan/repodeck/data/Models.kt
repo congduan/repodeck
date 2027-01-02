@@ -136,6 +136,7 @@ data class PullReviewComment(
     val path: String? = null,
     @SerialName("diff_hunk") val diffHunk: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
+    val reactions: ReactionSummary? = null,
 )
 
 @Serializable

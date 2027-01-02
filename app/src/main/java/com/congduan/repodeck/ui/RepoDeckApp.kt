@@ -854,6 +854,10 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                                 onQuote = if (signedIn) ({
                                     commentText = quoteComment(comment.body.orEmpty(), commentText)
                                 }) else null,
+                                reactionsMine = d.reviewCommentReactionsMine[comment.id].orEmpty(),
+                                canReact = signedIn,
+                                reactionEnabled = signedIn && !d.writeBusy,
+                                onReaction = { vm.toggleReviewCommentReaction(comment.id, it) },
                                 linkBase = linkBase, imageBase = imageBase, onLinkClick = openLink)
                         }
                     }
@@ -1361,6 +1365,10 @@ private fun ReviewCommentCard(
     c: PullReviewComment,
     busy: Boolean,
     onQuote: (() -> Unit)?,
+    reactionsMine: Set<String> = emptySet(),
+    canReact: Boolean = false,
+    reactionEnabled: Boolean = false,
+    onReaction: (String) -> Unit = {},
     linkBase: String?,
     imageBase: String?,
     onLinkClick: ((String) -> Unit)?,
@@ -1383,6 +1391,8 @@ private fun ReviewCommentCard(
             c.diffHunk?.takeIf { it.isNotBlank() }?.let { hunk -> DiffHunkBlock(hunk) }
             if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true,
                 linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
+            ReactionBar(summary = c.reactions, mine = reactionsMine, canReact = canReact,
+                enabled = reactionEnabled, onToggle = onReaction)
             if (onQuote != null) Row {
                 TextButton(onClick = onQuote, enabled = !busy) { Text("Quote") }
             }

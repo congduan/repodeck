@@ -1171,4 +1171,92 @@ class GitHubApiTest {
         assertNotNull(cache.snapshot("acct-1", otherRepo))
         assertTrue(cache.removedPrefixes.contains(CacheKeys.commentsRepoPrefix("demo", "project")))
     }
+
+    @Test fun pullReviewCommentReactionsFetchFreshPagesWithPagination() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """[{"id":700,"content":"heart","user":{"login":"alice"}}]"""
+        ).addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        val page = api.pullReviewCommentReactions(repo, 2, "tok", 1)
+        assertTrue(page.hasNext)
+        val reaction = page.items.single()
+        assertEquals(700L, reaction.id)
+        assertEquals("heart", reaction.content)
+        assertEquals("alice", reaction.user?.login)
+        var req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/pulls/comments/2/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("1", req.requestUrl!!.queryParameter("page"))
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setBody("""[{"id":701,"content":"+1","user":{"login":"bob"}}]"""))
+        val nextPage = api.pullReviewCommentReactions(repo, 2, "tok", 2)
+        assertFalse(nextPage.hasNext)
+        assertEquals("+1", nextPage.items.single().content)
+        req = server.takeRequest()
+        assertEquals("/repos/demo/project/pulls/comments/2/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("2", req.requestUrl!!.queryParameter("page"))
+
+        server.enqueue(MockResponse().setBody(
+            """{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":{"total_count":1,"heart":1}}"""
+        ))
+        val comment = api.pullReviewComment(repo, 2, "tok")
+        assertEquals(2L, comment.id)
+        assertEquals(1, comment.reactions?.heart)
+        req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/pulls/comments/2", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+    }
+
+    @Test fun pullReviewCommentReactionAddAndRemoveUseReactionEndpoints() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":800,"content":"heart","user":{"login":"alice"}}"""))
+        val created = api.addPullReviewCommentReaction(repo, 2, "tok", "heart")
+        assertEquals(800L, created.id)
+        var req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/pulls/comments/2/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+        assertTrue(req.body.readUtf8().contains("\"content\":\"heart\""))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.removePullReviewCommentReaction(repo, 2, 55, "tok")
+        req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/repos/demo/project/pulls/comments/2/reactions/55", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+    }
+
+    @Test fun invalidPullReviewCommentReactionInputsAreRejectedBeforeNetwork() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        assertTrue(runCatching { api.addPullReviewCommentReaction(repo, 2, "tok", "sparkles") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.removePullReviewCommentReaction(repo, 2, 0, "tok") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.removePullReviewCommentReaction(repo, 2, -1, "tok") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun pullReviewCommentReactionWriteInvalidatesRepositoryReviewCommentPagesOnly() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val page7 = CacheKeys.pullReviewComments("demo", "project", 7, 1)
+        val page8 = CacheKeys.pullReviewComments("demo", "project", 8, 1)
+        val otherRepo = CacheKeys.pullReviewComments("demo", "other", 7, 1)
+        listOf(page7, page8, otherRepo).forEach { cache.seed("acct-1", it, "[]") }
+        cache.seed("acct-2", page7, "[]")
+
+        server.enqueue(MockResponse().setBody("""{"id":800,"content":"heart","user":{"login":"alice"}}"""))
+        api.addPullReviewCommentReaction(repo, 2, "tok", "heart")
+
+        assertNull(cache.snapshot("acct-1", page7))
+        assertNull(cache.snapshot("acct-1", page8))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+        assertNotNull(cache.snapshot("acct-2", page7))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsRepoPrefix("demo", "project")))
+    }
 }

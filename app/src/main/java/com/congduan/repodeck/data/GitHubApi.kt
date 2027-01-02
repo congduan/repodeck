@@ -731,6 +731,50 @@ class GitHubApi internal constructor(
         }
     }
 
+    suspend fun pullReviewComment(repo: Repo, commentId: Long, token: String?): PullReviewComment {
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString()),
+            token,
+        )
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun pullReviewCommentReactions(repo: Repo, commentId: Long, token: String?, page: Int): Page<Reaction> {
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString(), "reactions"),
+            token,
+            pageQuery(page, 100),
+        )
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun addPullReviewCommentReaction(repo: Repo, commentId: Long, token: String, content: String): Reaction {
+        require(validReactionContent(content)) { "Unsupported reaction" }
+        val scopeAtStart = cacheScope
+        val payload = buildJsonObject { put("content", content) }.toString()
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString(), "reactions"),
+            token, method = "POST", body = payload,
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.pullReviewCommentsRepoPrefix(repo.owner.login, repo.name))
+        }
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun removePullReviewCommentReaction(repo: Repo, commentId: Long, reactionId: Long, token: String) {
+        require(reactionId > 0) { "Invalid reaction" }
+        val scopeAtStart = cacheScope
+        request(
+            repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString(),
+                "reactions", reactionId.toString()),
+            token, method = "DELETE",
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.pullReviewCommentsRepoPrefix(repo.owner.login, repo.name))
+        }
+    }
+
     suspend fun comment(repo: Repo, commentId: Long, token: String?): WorkComment {
         val r = request(
             repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString()),

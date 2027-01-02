@@ -72,6 +72,8 @@ data class DetailState(
     val writeNotice: String? = null,
     val workReactionsMine: Set<String> = emptySet(),
     val commentReactionsMine: Map<Long, Set<String>> = emptyMap(),
+    val reviewCommentReactionsMine: Map<Long, Set<String>> = emptyMap(),
+    val reviewCommentReactionOverrides: Map<Long, Pair<Long, ReactionSummary?>> = emptyMap(),
     val ref: String? = null,
     val refKind: RefKind = RefKind.Branch,
     val refsOpen: Boolean = false,
@@ -575,7 +577,7 @@ class DeckViewModel(
         mutable.update { s -> s.copy(detail = s.detail?.copy(
             tab = tab,
             selectedWork = null, selectedRelease = null, selectionRefreshing = false, comments = emptyList(),
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
             pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
             reviewsLoading = false, reviewComments = emptyList(),
             reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
@@ -657,7 +659,7 @@ class DeckViewModel(
             val cur = s.detail
             if (cur == null) s else s.copy(detail = cur.copy(
                 ref = name, refKind = kind, refsOpen = false, refsError = null,
-                workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+                workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
                 path = "", file = null, fileText = null, entries = emptyList(),
                 readme = null, readmeSha = null, readmePath = null, readmeLoaded = false, readmeError = null,
                 error = null, writeError = null, writeNotice = null,
@@ -675,7 +677,7 @@ class DeckViewModel(
         mutable.update { it.copy(detail = it.detail?.copy(itemState = filter,
             work = cached?.work ?: emptyList(), page = cached?.page ?: 1,
             hasNext = cached?.hasNext ?: false, selectedWork = null, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
             loading = false, error = null)) }
         if (cached == null) loadDetail()
     }
@@ -704,10 +706,12 @@ class DeckViewModel(
         when {
             !linkRoot && d.selectedWork != null -> {
                 commentJob?.cancel()
+                writeJob?.cancel()
                 selectionJob?.cancel()
                 cancelPullJobs()
                 mutable.update { it.copy(detail = d.copy(selectedWork = null, selectionRefreshing = false,
-                    comments = emptyList(), workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+                    writeBusy = false,
+                    comments = emptyList(), workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
                     commentsLoading = false, commentsPage = 1, commentsNext = false,
                     pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
                     reviewsLoading = false, reviewComments = emptyList(),
@@ -751,7 +755,7 @@ class DeckViewModel(
                     val resumeRefs = previous.refsLoading
                     val visible = previous.copy(loading = false, starBusy = false, writeBusy = false,
                         writeError = null, writeNotice = null, commentsLoading = false, refsLoading = false,
-                        workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+                        workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
                         reviewCommentsLoading = false, reviewsLoading = false,
                         pullContextLoading = false, selectionRefreshing = false,
                         error = null)
@@ -771,16 +775,17 @@ class DeckViewModel(
 
     fun showWork(item: WorkItem) {
         selectionJob?.cancel()
+        writeJob?.cancel()
         cancelPullJobs()
         val isPull = item.pullRequest != null || state.value.detail?.tab == DetailTab.Pulls
         mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
             comments = emptyList(), commentsPage = 1, commentsNext = false, commentsLoading = false,
             pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
             reviewsLoading = false, reviewComments = emptyList(),
             reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
             timeline = emptyList(), pullContextLoading = false, pullContextError = null,
-            writeError = null, writeNotice = null, linkEntry = false)) }
+            writeBusy = false, writeError = null, writeNotice = null, linkEntry = false)) }
         loadComments(item.number, append = false)
         if (isPull) loadPullContext(item, pull = true)
     }
@@ -789,7 +794,7 @@ class DeckViewModel(
         selectionJob?.cancel()
         mutable.update { it.copy(detail = it.detail?.copy(selectedRelease = release,
             selectionRefreshing = false, linkEntry = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap())) }
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap())) }
     }
 
     /**
@@ -837,7 +842,7 @@ class DeckViewModel(
                                 val updated = fresh.copy(pullRequest = cur.selectedWork.pullRequest)
                                 s.copy(detail = cur.copy(
                                     selectedWork = updated,
-                                    workReactionsMine = emptySet(), commentReactionsMine = emptyMap(),
+                                    workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
                                     work = cur.work.map {
                                         if (it.number == number) it.copy(
                                             title = updated.title,
@@ -1011,6 +1016,9 @@ class DeckViewModel(
 
     // ---- Editing & comments ----
 
+    /** Test hook: true once the last write job has completed; a cancelled job reports completed only after it finishes unwinding. */
+    internal fun writeJobFinished(): Boolean = writeJob?.isCompleted ?: true
+
     private fun launchWrite(notice: String, block: suspend (Repo, String) -> Unit) {
         val auth = token ?: return
         val d = state.value.detail ?: return
@@ -1171,6 +1179,19 @@ class DeckViewModel(
             null to message(e)
         }
 
+    private fun applyReviewCommentReactionOverrides(
+        items: List<PullReviewComment>,
+        overrides: Map<Long, Pair<Long, ReactionSummary?>>,
+        fetchGeneration: Long,
+    ): Pair<List<PullReviewComment>, Map<Long, Pair<Long, ReactionSummary?>>> {
+        val reconciled = items.map { item ->
+            val override = overrides[item.id]?.takeIf { it.first > fetchGeneration }
+            if (override != null) item.copy(reactions = override.second) else item
+        }
+        val remaining = overrides.filterValues { it.first > fetchGeneration }
+        return reconciled to remaining
+    }
+
     /** Loads PR metadata, reviews, inline review comments and the first timeline page independently. */
     private fun loadPullContext(
         work: WorkItem,
@@ -1194,6 +1215,7 @@ class DeckViewModel(
                     pullContextLoading = true, pullContextError = null,
                     pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
                     reviewsLoading = false, reviewComments = emptyList(),
+                    reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(),
                     reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
                     timeline = emptyList(),
                 )) else s
@@ -1227,6 +1249,9 @@ class DeckViewModel(
                         val selected = cur.selectedWork
                         val updatedSelected = if (freshDetail != null && selected != null)
                             selected.copy(reactions = freshDetail.reactions ?: selected.reactions) else selected
+                        val reconciledComments = freshComments?.let {
+                            applyReviewCommentReactionOverrides(it.items, cur.reviewCommentReactionOverrides, genAtStart)
+                        }
                         s.copy(detail = cur.copy(
                         selectedWork = updatedSelected,
                         work = if (freshDetail == null) cur.work else cur.work.map {
@@ -1237,10 +1262,13 @@ class DeckViewModel(
                         reviewsPage = if (freshReviews != null) 1 else if (keepExisting) cur.reviewsPage else 1,
                         reviewsNext = if (freshReviews != null) freshReviews.hasNext else if (keepExisting) cur.reviewsNext else false,
                         reviewsLoading = false,
-                        reviewComments = freshComments?.items ?: if (keepExisting) cur.reviewComments else emptyList(),
+                        reviewComments = reconciledComments?.first
+                            ?: if (keepExisting) cur.reviewComments else emptyList(),
                         reviewCommentsPage = if (freshComments != null) 1 else if (keepExisting) cur.reviewCommentsPage else 1,
                         reviewCommentsNext = if (freshComments != null) freshComments.hasNext else if (keepExisting) cur.reviewCommentsNext else false,
                         reviewCommentsLoading = false,
+                        reviewCommentReactionOverrides = reconciledComments?.second
+                            ?: cur.reviewCommentReactionOverrides,
                         timeline = freshTimeline ?: if (keepExisting) cur.timeline else emptyList(),
                         pullContextLoading = false,
                         pullContextError = firstError,
@@ -1351,6 +1379,7 @@ class DeckViewModel(
         val repoId = d.repo.id
         val number = work.number
         val page = if (append) d.reviewCommentsPage + 1 else 1
+        val genAtStart = writeGeneration
         reviewCommentsPageJob?.cancel()
         mutable.update { s ->
             val cur = s.detail
@@ -1363,13 +1392,19 @@ class DeckViewModel(
                 val r = api.pullReviewComments(d.repo, number, auth, page)
                 if (epoch == sessionEpoch) mutable.update { s ->
                     val cur = s.detail
-                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) s.copy(detail = cur.copy(
-                        reviewComments = ((if (append) cur.reviewComments else emptyList()) + r.items)
-                            .distinctBy(PullReviewComment::id),
-                        reviewCommentsLoading = false,
-                        reviewCommentsPage = page,
-                        reviewCommentsNext = r.hasNext,
-                    )) else s
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
+                        val (freshItems, remainingOverrides) = applyReviewCommentReactionOverrides(
+                            r.items, cur.reviewCommentReactionOverrides, genAtStart,
+                        )
+                        s.copy(detail = cur.copy(
+                            reviewComments = ((if (append) cur.reviewComments else emptyList()) + freshItems)
+                                .distinctBy(PullReviewComment::id),
+                            reviewCommentsLoading = false,
+                            reviewCommentsPage = page,
+                            reviewCommentsNext = r.hasNext,
+                            reviewCommentReactionOverrides = remainingOverrides,
+                        ))
+                    } else s
                 }
             } catch (e: CancellationException) {
                 if (epoch == sessionEpoch && coroutineContext[Job] === reviewCommentsPageJob) {
@@ -1438,6 +1473,30 @@ class DeckViewModel(
         }
     }
 
+    private suspend fun findViewerReactions(
+        login: String,
+        content: String,
+        fetchPage: suspend (Int) -> Page<Reaction>,
+    ): Pair<Set<String>, Long?> {
+        val mineContents = mutableSetOf<String>()
+        var existingId: Long? = null
+        var complete = true
+        for (page in 1..MAX_REACTION_PAGES) {
+            val result = fetchPage(page)
+            for (reaction in result.items) {
+                if (reaction.user?.login == login) {
+                    mineContents += reaction.content
+                    if (existingId == null && reaction.content == content) existingId = reaction.id
+                }
+            }
+            if (!result.hasNext) break
+            if (page == MAX_REACTION_PAGES) complete = false
+        }
+        if (!complete && existingId == null)
+            throw IOException("Too many reactions on this item to update safely.")
+        return mineContents to existingId
+    }
+
     fun toggleReaction(number: Int, commentId: Long?, content: String) {
         if (!validReactionContent(content)) return
         if (token == null) return
@@ -1446,26 +1505,13 @@ class DeckViewModel(
         if (d.writeBusy) return
         val cid = commentId
         launchWrite("Reaction updated") { repo, auth ->
-            val mineContents = mutableSetOf<String>()
-            var existingId: Long? = null
-            var complete = true
-            for (page in 1..MAX_REACTION_PAGES) {
-                val result = if (cid == null) {
+            val (mineContents, existingId) = findViewerReactions(login, content) { page ->
+                if (cid == null) {
                     api.issueReactions(repo, number, auth, page)
                 } else {
                     api.commentReactions(repo, cid, auth, page)
                 }
-                for (reaction in result.items) {
-                    if (reaction.user?.login == login) {
-                        mineContents += reaction.content
-                        if (existingId == null && reaction.content == content) existingId = reaction.id
-                    }
-                }
-                if (!result.hasNext) break
-                if (page == MAX_REACTION_PAGES) complete = false
             }
-            if (!complete && existingId == null)
-                throw IOException("Too many reactions on this item to update safely.")
             val id = existingId
             val removing = id != null
             if (id != null) {
@@ -1497,6 +1543,52 @@ class DeckViewModel(
                         ))
                     else s
                 }
+            }
+        }
+    }
+
+    fun toggleReviewCommentReaction(commentId: Long, content: String) {
+        if (!validReactionContent(content)) return
+        if (token == null) return
+        val login = state.value.account?.login ?: return
+        val d = state.value.detail ?: return
+        if (d.reviewComments.none { it.id == commentId }) return
+        if (d.writeBusy) return
+        val number = d.selectedWork?.number
+        val gen = detailGeneration
+        launchWrite("Reaction updated") { repo, auth ->
+            val (mineContents, existingId) = findViewerReactions(login, content) { page ->
+                api.pullReviewCommentReactions(repo, commentId, auth, page)
+            }
+            val removing = existingId != null
+            if (existingId != null) {
+                api.removePullReviewCommentReaction(repo, commentId, existingId, auth)
+            } else {
+                api.addPullReviewCommentReaction(repo, commentId, auth, content)
+            }
+            // Supersede fetches that started before the mutation.
+            writeGeneration++
+            val mine = toggleMine(mineContents, content, !removing)
+            val updated = api.pullReviewComment(repo, commentId, auth)
+            val current = state.value.detail
+            if (gen != detailGeneration || current?.repo?.id != repo.id ||
+                current.selectedWork?.number != number) throw CancellationException()
+            // Advance only after the confirmation GET and validation so fetches started while the
+            // confirmation was pending captured an older generation and keep the confirmed override.
+            writeGeneration++
+            val confirmedGen = writeGeneration
+            mutable.update { s ->
+                val cur = s.detail
+                if (gen == detailGeneration && cur?.repo?.id == repo.id && cur.selectedWork?.number == number)
+                    s.copy(detail = cur.copy(
+                        reviewComments = cur.reviewComments.map {
+                            if (it.id == commentId) it.copy(reactions = updated.reactions) else it
+                        },
+                        reviewCommentReactionsMine = cur.reviewCommentReactionsMine + (commentId to mine),
+                        reviewCommentReactionOverrides = cur.reviewCommentReactionOverrides +
+                            (commentId to (confirmedGen to updated.reactions)),
+                    ))
+                else s
             }
         }
     }
@@ -1767,7 +1859,7 @@ class DeckViewModel(
     // Transient flags are kept here so the restore path can tell which reads to resume; it clears them.
     private fun snapshot(d: DetailState): DetailState =
         d.copy(writeError = null, writeNotice = null, error = null, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap())
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap())
 
     private fun switchDetail(newDetail: DetailState) {
         mutable.update { s ->

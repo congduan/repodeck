@@ -1610,4 +1610,553 @@ class DeckViewModelTest {
         assertEquals(2, d.work.single().reactions?.rocket)
         assertTrue(requests.any { it.path == "/repos/demo/sample/issues/7" && it.method == "GET" })
     }
+
+    @Test
+    fun toggleReviewCommentReactionAddsHeartAndAppliesRefetchedSummary() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var reacted = false
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") {
+                reacted = true
+                json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("[]")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            val reactions = if (reacted) """{"total_count":1,"heart":1}""" else """{"total_count":0}"""
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":$reactions}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true &&
+                d.reviewComments.single { it.id == 2L }.reactions?.heart == 1 &&
+                d.writeNotice == "Reaction updated"
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.writeError)
+        assertTrue(requests.any { it.path == "/repos/demo/sample/pulls/comments/2/reactions" && it.method == "POST" })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/pulls/comments/2" && it.method == "GET" })
+    }
+
+    @Test
+    fun toggleReviewCommentReactionRemovesExistingOwnReaction() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = {
+            json("""[{"id":700,"content":"+1","user":{"login":"alice"}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions/700"] = {
+            MockResponse().setResponseCode(204)
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":{"total_count":0}}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "+1")
+        awaitUntil("review comment reaction removed") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("+1") == false &&
+                d.writeNotice == "Reaction updated"
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.writeError)
+        assertTrue(requests.any {
+            it.path == "/repos/demo/sample/pulls/comments/2/reactions/700" && it.method == "DELETE"
+        })
+        assertTrue(requests.none {
+            it.path == "/repos/demo/sample/pulls/comments/2/reactions" && it.method == "POST"
+        })
+    }
+
+    @Test
+    fun signedOutToggleReviewCommentReactionMakesNoRequest() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm()
+        awaitInitialIdle(vm)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        val before = requests.size
+        vm.toggleReviewCommentReaction(2L, "heart")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        val d = vm.state.value.detail!!
+        assertTrue(d.reviewCommentReactionsMine.isEmpty())
+        assertFalse(d.writeBusy)
+    }
+
+    @Test
+    fun invalidReviewCommentReactionContentIsIgnoredWithoutRequest() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        val before = requests.size
+        vm.toggleReviewCommentReaction(2L, "sparkles")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        assertTrue(vm.state.value.detail!!.reviewCommentReactionsMine.isEmpty())
+        assertFalse(vm.state.value.detail!!.writeBusy)
+    }
+
+    @Test
+    fun toggleReviewCommentReactionRejectsTruncatedReactionEnumeration() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") {
+                json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("""[{"id":1,"content":"+1","user":{"login":"bob"}}]""")
+                    .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+            }
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("truncated enumeration reported") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeError != null
+        }
+        val d = vm.state.value.detail!!
+        assertTrue(d.writeError!!.contains("Too many reactions"))
+        assertTrue(d.reviewCommentReactionsMine.isEmpty())
+        assertTrue(requests.none {
+            it.path == "/repos/demo/sample/pulls/comments/2/reactions" && it.method == "POST"
+        })
+        assertEquals(10, requests.count {
+            it.path == "/repos/demo/sample/pulls/comments/2/reactions" && it.method == "GET"
+        })
+    }
+
+    @Test
+    fun reviewCommentReactionStateResetsOnSelectionChange() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            else json("[]")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":{"total_count":1,"heart":1}}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("first review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true
+        }
+        vm.showWork(vm.state.value.detail!!.selectedWork!!)
+        assertTrue(vm.state.value.detail!!.reviewCommentReactionsMine.isEmpty())
+        awaitUntil("pull context reloaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("second review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        assertTrue(vm.state.value.detail!!.reviewCommentReactionsMine.isEmpty())
+    }
+
+    @Test
+    fun refreshSelectedDoesNotOverwriteReviewCommentReaction() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var reacted = false
+        val commentCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            if (commentCalls.incrementAndGet() > 1) {
+                refreshStarted.countDown()
+                try {
+                    assertTrue("refresh review comments not released", releaseRefresh.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseRefresh.countDown()
+                }
+            }
+            json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") {
+                reacted = true
+                json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("[]")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            val reactions = if (reacted) """{"total_count":1,"heart":1}""" else """{"total_count":0}"""
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":$reactions}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("refresh review comments started") { refreshStarted.count == 0L }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true &&
+                d.reviewComments.single { it.id == 2L }.reactions?.heart == 1
+        }
+        releaseRefresh.countDown()
+        awaitUntil("refresh finished") { vm.state.value.detail?.selectionRefreshing == false }
+        val d = vm.state.value.detail!!
+        assertEquals(1, d.reviewComments.single { it.id == 2L }.reactions?.heart)
+        assertTrue(d.reviewCommentReactionsMine[2L]?.contains("heart") == true)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun refreshSelectedReconcilesFreshReviewCommentsWithReactionOverride() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var reacted = false
+        val commentCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            if (commentCalls.incrementAndGet() == 1) {
+                json("""[
+                    {"id":1,"user":{"login":"eve"},"body":"Old comment","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T10:00:00Z","reactions":{"total_count":0}},
+                    {"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z","reactions":{"total_count":0}}
+                ]""")
+            } else {
+                refreshStarted.countDown()
+                try {
+                    assertTrue("refresh review comments not released", releaseRefresh.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseRefresh.countDown()
+                }
+                json("""[
+                    {"id":1,"user":{"login":"eve"},"body":"Fresh comment","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T10:00:00Z","reactions":{"total_count":2,"rocket":2}},
+                    {"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z","reactions":{"total_count":0}}
+                ]""").addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") {
+                reacted = true
+                json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("[]")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            val reactions = if (reacted) """{"total_count":1,"heart":1}""" else """{"total_count":0}"""
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":$reactions}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading &&
+                d.reviewComments.map { it.id } == listOf(1L, 2L) && !d.reviewCommentsNext
+        }
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("refresh review comments started") { refreshStarted.count == 0L }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true &&
+                d.reviewComments.single { it.id == 2L }.reactions?.heart == 1
+        }
+        releaseRefresh.countDown()
+        awaitUntil("refresh finished") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && !d.pullContextLoading
+        }
+        val d = vm.state.value.detail!!
+        assertEquals("Fresh comment", d.reviewComments.single { it.id == 1L }.body)
+        assertEquals(2, d.reviewComments.single { it.id == 1L }.reactions?.rocket)
+        assertEquals(1, d.reviewComments.single { it.id == 2L }.reactions?.heart)
+        assertTrue(d.reviewCommentReactionsMine[2L]?.contains("heart") == true)
+        assertTrue(d.reviewCommentsNext)
+        assertEquals(1, d.reviewCommentsPage)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun refreshStartingDuringReactionConfirmationKeepsConfirmedSummary() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var reacted = false
+        val commentCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val confirmStarted = CountDownLatch(1)
+        val releaseConfirm = CountDownLatch(1)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            if (commentCalls.incrementAndGet() > 1) {
+                refreshStarted.countDown()
+                try {
+                    assertTrue("refresh review comments not released", releaseRefresh.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseRefresh.countDown()
+                }
+            }
+            json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z","reactions":{"total_count":0}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") {
+                reacted = true
+                json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("[]")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            confirmStarted.countDown()
+            try {
+                assertTrue("reaction confirmation not released", releaseConfirm.await(5, TimeUnit.SECONDS))
+            } finally {
+                releaseConfirm.countDown()
+            }
+            val reactions = if (reacted) """{"total_count":1,"heart":1}""" else """{"total_count":0}"""
+            json("""{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","reactions":$reactions}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("reaction confirmation started") { confirmStarted.count == 0L }
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("refresh review comments started") { refreshStarted.count == 0L }
+        releaseConfirm.countDown()
+        awaitUntil("review comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.reviewCommentReactionsMine[2L]?.contains("heart") == true &&
+                d.reviewComments.single { it.id == 2L }.reactions?.heart == 1
+        }
+        releaseRefresh.countDown()
+        awaitUntil("refresh finished") { vm.state.value.detail?.selectionRefreshing == false }
+        val d = vm.state.value.detail!!
+        assertEquals(1, d.reviewComments.single { it.id == 2L }.reactions?.heart)
+        assertTrue(d.reviewCommentReactionsMine[2L]?.contains("heart") == true)
+        assertEquals(1, d.reviewCommentReactionOverrides[2L]?.second?.heart)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun backAndReopenCancelsStaleReviewCommentReactionConfirmation() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val confirmStarted = CountDownLatch(1)
+        val releaseConfirm = CountDownLatch(1)
+        val confirmAnswered = CountDownLatch(1)
+        val commentCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/comments"] = {
+            if (commentCalls.incrementAndGet() == 1) {
+                json("""[{"id":2,"user":{"login":"dave"},"body":"Nit","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z","reactions":{"total_count":0}}]""")
+            } else {
+                json("""[{"id":2,"user":{"login":"dave"},"body":"Fresh","path":"a.txt","diff_hunk":"@@ -1 +1 @@\n-old\n+new","created_at":"2027-01-01T11:00:00Z","reactions":{"total_count":2,"rocket":2}}]""")
+            }
+        }
+        handlers["/repos/demo/sample/pulls/comments/2/reactions"] = { request ->
+            if (request.method == "POST") json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            else json("[]")
+        }
+        handlers["/repos/demo/sample/pulls/comments/2"] = {
+            confirmStarted.countDown()
+            try {
+                assertTrue("reaction confirmation not released", releaseConfirm.await(5, TimeUnit.SECONDS))
+            } finally {
+                releaseConfirm.countDown()
+            }
+            val response = json("""{"id":2,"user":{"login":"dave"},"body":"Stale","path":"a.txt","reactions":{"total_count":1,"heart":1}}""")
+            confirmAnswered.countDown()
+            response
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        val work = vm.state.value.detail!!.work.single()
+        vm.showWork(work)
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.reviewComments.any { it.id == 2L }
+        }
+        vm.toggleReviewCommentReaction(2L, "heart")
+        awaitUntil("reaction confirmation started") { confirmStarted.count == 0L }
+        assertTrue(requests.any { it.path == "/repos/demo/sample/pulls/comments/2/reactions" && it.method == "POST" })
+        assertTrue(vm.back())
+        vm.showWork(work)
+        awaitUntil("pull context reloaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && !d.commentsLoading &&
+                d.reviewComments.singleOrNull { it.id == 2L }?.body == "Fresh"
+        }
+        releaseConfirm.countDown()
+        assertTrue("reaction confirmation not answered", confirmAnswered.await(5, TimeUnit.SECONDS))
+        awaitUntil("cancelled reaction write job finished") { vm.writeJobFinished() }
+        val d = vm.state.value.detail!!
+        assertEquals("Fresh", d.reviewComments.single { it.id == 2L }.body)
+        assertEquals(2, d.reviewComments.single { it.id == 2L }.reactions?.rocket)
+        assertEquals(0, d.reviewComments.single { it.id == 2L }.reactions?.heart)
+        assertTrue(d.reviewCommentReactionsMine.isEmpty())
+        assertTrue(d.reviewCommentReactionOverrides.isEmpty())
+        assertFalse(d.writeBusy)
+        assertNull(d.writeError)
+        assertTrue(d.writeNotice != "Reaction updated")
+    }
 }

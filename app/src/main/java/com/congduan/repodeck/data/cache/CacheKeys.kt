@@ -60,6 +60,8 @@ object CacheKeys {
         "pullcomments|${part(owner)}/${part(name)}|$number|$page"
     fun pullReviewCommentsPrefix(owner: String, name: String, number: Int) =
         "pullcomments|${part(owner)}/${part(name)}|$number|"
+    fun pullReviewCommentsRepoPrefix(owner: String, name: String) =
+        "pullcomments|${part(owner)}/${part(name)}|"
     fun timeline(owner: String, name: String, number: Int) =
         "timeline|${part(owner)}/${part(name)}|$number|1"
     fun timelinePrefix(owner: String, name: String, number: Int) =
