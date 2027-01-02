@@ -1057,4 +1057,118 @@ class GitHubApiTest {
         assertNull(cache.snapshot("acct-1", timeline8))
         assertNotNull(cache.snapshot("acct-1", otherRepo))
     }
+
+    // ---- Reactions ----
+
+    @Test fun reactionListsFetchFreshPagesWithPagination() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """[{"id":700,"content":"heart","user":{"login":"alice"}}]"""
+        ).addHeader("Link", "<https://api.github.com/next>; rel=\"next\""))
+        val page = api.issueReactions(repo, 4, "tok", 1)
+        assertTrue(page.hasNext)
+        val reaction = page.items.single()
+        assertEquals(700L, reaction.id)
+        assertEquals("heart", reaction.content)
+        assertEquals("alice", reaction.user?.login)
+        var req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/repos/demo/project/issues/4/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("1", req.requestUrl!!.queryParameter("page"))
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setBody("""[{"id":701,"content":"+1","user":{"login":"bob"}}]"""))
+        val commentPage = api.commentReactions(repo, 99, "tok", 2)
+        assertFalse(commentPage.hasNext)
+        assertEquals("+1", commentPage.items.single().content)
+        req = server.takeRequest()
+        assertEquals("/repos/demo/project/issues/comments/99/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("100", req.requestUrl!!.queryParameter("per_page"))
+        assertEquals("2", req.requestUrl!!.queryParameter("page"))
+    }
+
+    @Test fun issueReactionAddAndRemoveUseReactionsEndpoints() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":700,"content":"heart","user":{"login":"alice"}}"""))
+        val created = api.addIssueReaction(repo, 4, "tok", "heart")
+        assertEquals(700L, created.id)
+        var req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/issues/4/reactions", req.requestUrl!!.encodedPath)
+        assertEquals("Bearer tok", req.getHeader("Authorization"))
+        assertTrue(req.body.readUtf8().contains("\"content\":\"heart\""))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.removeIssueReaction(repo, 4, 55, "tok")
+        req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/repos/demo/project/issues/4/reactions/55", req.requestUrl!!.encodedPath)
+    }
+
+    @Test fun commentReactionAddAndRemoveUseCommentReactionEndpoints() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":800,"content":"rocket","user":{"login":"alice"}}"""))
+        val created = api.addCommentReaction(repo, 99, "tok", "rocket")
+        assertEquals(800L, created.id)
+        var req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/issues/comments/99/reactions", req.requestUrl!!.encodedPath)
+        assertTrue(req.body.readUtf8().contains("\"content\":\"rocket\""))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.removeCommentReaction(repo, 99, 55, "tok")
+        req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/repos/demo/project/issues/comments/99/reactions/55", req.requestUrl!!.encodedPath)
+    }
+
+    @Test fun invalidReactionContentIsRejectedBeforeNetwork() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        assertTrue(runCatching { api.addIssueReaction(repo, 4, "tok", "sparkles") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.addCommentReaction(repo, 99, "tok", "sparkles") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.removeIssueReaction(repo, 4, 0, "tok") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.removeCommentReaction(repo, 99, -1, "tok") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun issueReactionWriteInvalidatesWorkItemAndWorkListInOwnScope() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val item4 = CacheKeys.workItem("demo", "project", 4)
+        val item5 = CacheKeys.workItem("demo", "project", 5)
+        val listKey = CacheKeys.work("demo", "project", false, "open", 1)
+        listOf(item4, item5, listKey).forEach { cache.seed("acct-1", it, "{}") }
+        cache.seed("acct-2", item4, "{}")
+
+        server.enqueue(MockResponse().setBody("""{"id":700,"content":"heart","user":{"login":"alice"}}"""))
+        api.addIssueReaction(repo, 4, "tok", "heart")
+
+        assertNull(cache.snapshot("acct-1", item4))
+        assertNull(cache.snapshot("acct-1", listKey))
+        assertNotNull(cache.snapshot("acct-1", item5))
+        assertNotNull(cache.snapshot("acct-2", item4))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.workPrefix("demo", "project")))
+    }
+
+    @Test fun commentReactionWriteInvalidatesRepositoryCommentPagesOnly() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val comments4 = CacheKeys.comments("demo", "project", 4, 1)
+        val comments5 = CacheKeys.comments("demo", "project", 5, 1)
+        val otherRepo = CacheKeys.comments("demo", "other", 4, 1)
+        listOf(comments4, comments5, otherRepo).forEach { cache.seed("acct-1", it, "[]") }
+
+        server.enqueue(MockResponse().setBody("""{"id":800,"content":"rocket","user":{"login":"alice"}}"""))
+        api.addCommentReaction(repo, 99, "tok", "rocket")
+
+        assertNull(cache.snapshot("acct-1", comments4))
+        assertNull(cache.snapshot("acct-1", comments5))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.commentsRepoPrefix("demo", "project")))
+    }
 }

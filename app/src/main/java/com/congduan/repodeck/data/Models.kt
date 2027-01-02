@@ -53,6 +53,7 @@ data class WorkItem(
     @SerialName("pull_request") val pullRequest: kotlinx.serialization.json.JsonObject? = null,
     val draft: Boolean = false,
     val body: String? = null,
+    val reactions: ReactionSummary? = null,
 )
 
 @Serializable
@@ -75,7 +76,32 @@ data class WorkComment(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("html_url") val htmlUrl: String? = null,
+    val reactions: ReactionSummary? = null,
 )
+
+@Serializable
+data class ReactionSummary(
+    @SerialName("total_count") val totalCount: Int = 0,
+    @SerialName("+1") val plusOne: Int = 0,
+    @SerialName("-1") val minusOne: Int = 0,
+    val laugh: Int = 0,
+    val hooray: Int = 0,
+    val confused: Int = 0,
+    val heart: Int = 0,
+    val rocket: Int = 0,
+    val eyes: Int = 0,
+)
+
+@Serializable
+data class Reaction(
+    val id: Long = 0,
+    val content: String = "",
+    val user: User? = null,
+)
+
+val REACTION_CONTENTS: List<String> = listOf("+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes")
+
+fun validReactionContent(content: String): Boolean = content in REACTION_CONTENTS
 
 @Serializable
 data class PullBranchRef(val ref: String = "")

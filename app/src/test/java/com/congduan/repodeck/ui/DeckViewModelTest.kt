@@ -1323,4 +1323,291 @@ class DeckViewModelTest {
         assertEquals("posted", comments.single { it.id == 999L }.body)
         assertTrue(comments.any { it.id == 7L && it.body == "existing" })
     }
+
+    @Test
+    fun toggleReactionAddsHeartOnIssueBodyAndAppliesServerSummary() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var reacted = false
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            val reactions = if (reacted) """{"total_count":1,"heart":1}""" else """{"total_count":0}"""
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8","reactions":$reactions}""")
+        }
+        handlers["/repos/demo/sample/issues/8/reactions"] = { request ->
+            if (request.method == "POST") {
+                reacted = true
+                json("""{"id":700,"content":"heart","user":{"login":"alice"}}""")
+            } else {
+                json("[]")
+            }
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading
+        }
+        vm.toggleReaction(8, null, "heart")
+        awaitUntil("reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.workReactionsMine.contains("heart") &&
+                d.selectedWork?.reactions?.heart == 1 && d.writeNotice == "Reaction updated"
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.writeError)
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/8/reactions" && it.method == "GET" })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/8/reactions" && it.method == "POST" })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/8" && it.method == "GET" })
+    }
+
+    @Test
+    fun toggleReactionRemovesExistingOwnReaction() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var deleted = false
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8","reactions":{"total_count":1,"heart":1}}""")
+        }
+        handlers["/repos/demo/sample/issues/8/reactions"] = { request ->
+            if (request.method == "DELETE") {
+                deleted = true
+                MockResponse().setResponseCode(204)
+            } else {
+                json("""[{"id":700,"content":"+1","user":{"login":"alice"}}]""")
+            }
+        }
+        handlers["/repos/demo/sample/issues/8/reactions/700"] = {
+            deleted = true
+            MockResponse().setResponseCode(204)
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading
+        }
+        vm.toggleReaction(8, null, "+1")
+        awaitUntil("reaction removed") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && !d.workReactionsMine.contains("+1") &&
+                d.selectedWork?.reactions?.heart == 1
+        }
+        assertTrue(deleted)
+        assertTrue(requests.none {
+            it.path == "/repos/demo/sample/issues/8/reactions" && it.method == "POST"
+        })
+        assertNull(vm.state.value.detail?.writeError)
+    }
+
+    @Test
+    fun toggleReactionOnCommentAppliesRefetchedComment() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}""")
+        }
+        handlers["/repos/demo/sample/issues/8/comments"] = {
+            json("""[{"id":99,"body":"hi","user":{"login":"eve"}}]""")
+        }
+        handlers["/repos/demo/sample/issues/comments/99/reactions"] = { request ->
+            if (request.method == "POST") json("""{"id":701,"content":"rocket","user":{"login":"alice"}}""")
+            else json("[]")
+        }
+        handlers["/repos/demo/sample/issues/comments/99"] = {
+            json("""{"id":99,"body":"hi","user":{"login":"eve"},"reactions":{"total_count":1,"rocket":1}}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading && d.comments.map { it.id } == listOf(99L)
+        }
+        vm.toggleReaction(8, 99L, "rocket")
+        awaitUntil("comment reaction applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.commentReactionsMine[99L]?.contains("rocket") == true &&
+                d.comments.single().reactions?.rocket == 1
+        }
+        assertNull(vm.state.value.detail?.writeError)
+        assertTrue(requests.any {
+            it.path == "/repos/demo/sample/issues/comments/99/reactions" && it.method == "POST"
+        })
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/comments/99" && it.method == "GET" })
+    }
+
+    @Test
+    fun signedOutToggleReactionMakesNoRequest() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm()
+        awaitInitialIdle(vm)
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading
+        }
+        val before = requests.size
+        vm.toggleReaction(8, null, "heart")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        val d = vm.state.value.detail!!
+        assertTrue(d.workReactionsMine.isEmpty())
+        assertTrue(d.commentReactionsMine.isEmpty())
+        assertNull(d.selectedWork?.reactions)
+        assertFalse(d.writeBusy)
+    }
+
+    @Test
+    fun invalidReactionContentIsIgnoredWithoutRequest() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading
+        }
+        val before = requests.size
+        vm.toggleReaction(8, null, "sparkles")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        assertTrue(vm.state.value.detail!!.workReactionsMine.isEmpty())
+        assertFalse(vm.state.value.detail!!.writeBusy)
+    }
+
+    @Test
+    fun toggleReactionRejectsTruncatedReactionEnumeration() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/issues"] = {
+            json("""[{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":200,"number":8,"title":"Bug","state":"open","html_url":"https://github.com/demo/sample/issues/8"}""")
+        }
+        handlers["/repos/demo/sample/issues/8/reactions"] = { request ->
+            if (request.method == "POST") json("""{"id":701,"content":"heart","user":{"login":"alice"}}""")
+            else json("""[{"id":1,"content":"+1","user":{"login":"bob"}}]""")
+                .addHeader("Link", "<https://api.github.com/next>; rel=\"next\"")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Issues)
+        awaitUntil("issue list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Issues && d.work.any { it.number == 8 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("comments loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 8 && !d.commentsLoading
+        }
+        vm.toggleReaction(8, null, "heart")
+        awaitUntil("truncated enumeration reported") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeError != null
+        }
+        val d = vm.state.value.detail!!
+        assertTrue(d.writeError!!.contains("Too many reactions"))
+        assertTrue(d.workReactionsMine.isEmpty())
+        assertTrue(requests.none { it.path == "/repos/demo/sample/issues/8/reactions" && it.method == "POST" })
+        assertEquals(10, requests.count {
+            it.path == "/repos/demo/sample/issues/8/reactions" && it.method == "GET"
+        })
+    }
+
+    @Test
+    fun pullRequestDetailLoadsReactionsSummaryFromIssueEndpoint() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/issues/7"] = {
+            json("""{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{},"reactions":{"total_count":2,"rocket":2}}""")
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single())
+        awaitUntil("pull context and reactions loaded") {
+            val d = vm.state.value.detail
+            d?.pullInfo != null && !d.pullContextLoading && d.selectedWork?.reactions?.rocket == 2
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(2, d.work.single().reactions?.rocket)
+        assertTrue(requests.any { it.path == "/repos/demo/sample/issues/7" && it.method == "GET" })
+    }
 }

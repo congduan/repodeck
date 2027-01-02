@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -827,6 +831,11 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
             d.writeNotice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) } }
             d.writeError?.let { item { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
             markdownCard(bodyState, segmentGap = WorkItemGap)
+            if (work != null) item {
+                ReactionBar(summary = work.reactions, mine = d.workReactionsMine,
+                    canReact = signedIn, enabled = signedIn && !d.writeBusy,
+                    onToggle = { vm.toggleReaction(work.number, null, it) })
+            }
             if (work != null) {
                 if (isPull) {
                     if (d.pullReviews.isNotEmpty()) {
@@ -883,6 +892,11 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                         onQuote = if (signedIn) ({
                             commentText = quoteComment(c.body.orEmpty(), commentText)
                         }) else null,
+                        reactions = c.reactions,
+                        reactionsMine = d.commentReactionsMine[c.id].orEmpty(),
+                        canReact = signedIn,
+                        reactionEnabled = signedIn && !d.writeBusy,
+                        onReaction = { vm.toggleReaction(work.number, c.id, it) },
                         linkBase = linkBase, imageBase = imageBase, onLinkClick = openLink)
                 }
                 if (!d.commentsLoading && d.comments.isEmpty()) item {
@@ -1161,6 +1175,76 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReactionBar(
+    summary: ReactionSummary?,
+    mine: Set<String>,
+    canReact: Boolean,
+    enabled: Boolean,
+    onToggle: (String) -> Unit,
+) {
+    val visible = visibleReactions(summary)
+    if (visible.isEmpty() && !canReact) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        visible.forEach { (content, count) ->
+            val selected = content in mine
+            val clickable = canReact && enabled
+            val shape = MaterialTheme.shapes.large
+            val chipColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant
+            val foreground = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            val description = "${reactionName(content)} reaction, $count"
+            val state = if (selected) "selected" else "not selected"
+            Box(
+                modifier = Modifier
+                    .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                    .clip(shape)
+                    .background(chipColor)
+                    .border(1.dp, if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant, shape)
+                    .then(if (clickable) Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = if (selected) "Remove reaction" else "Add reaction",
+                        onClick = { onToggle(content) },
+                    ) else Modifier)
+                    .semantics {
+                        contentDescription = description
+                        stateDescription = state
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${reactionEmoji(content)} $count",
+                    style = MaterialTheme.typography.labelLarge, color = foreground)
+            }
+        }
+        if (canReact) {
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpen = true }, enabled = enabled) {
+                    Icon(Icons.Outlined.AddReaction, contentDescription = "Add reaction")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    REACTION_CONTENTS.forEach { content ->
+                        DropdownMenuItem(
+                            text = { Text("${reactionEmoji(content)} ${reactionName(content)}") },
+                            onClick = {
+                                menuOpen = false
+                                onToggle(content)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CommentCard(
     c: WorkComment,
@@ -1169,6 +1253,11 @@ private fun CommentCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onQuote: (() -> Unit)? = null,
+    reactions: ReactionSummary? = null,
+    reactionsMine: Set<String> = emptySet(),
+    canReact: Boolean = false,
+    reactionEnabled: Boolean = false,
+    onReaction: (String) -> Unit = {},
     linkBase: String? = null,
     imageBase: String? = null,
     onLinkClick: ((String) -> Unit)? = null,
@@ -1196,6 +1285,8 @@ private fun CommentCard(
             }
             if (!c.body.isNullOrBlank()) MarkdownCard(source = c.body!!, compact = true,
                 linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
+            ReactionBar(summary = reactions, mine = reactionsMine, canReact = canReact,
+                enabled = reactionEnabled, onToggle = onReaction)
             if (onQuote != null || mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onQuote != null) TextButton(onClick = onQuote) { Text("Quote") }
                 if (mine) {

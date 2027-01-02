@@ -658,6 +658,87 @@ class GitHubApi internal constructor(
         }
     }
 
+    suspend fun issueReactions(repo: Repo, number: Int, token: String?, page: Int): Page<Reaction> {
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "issues", number.toString(), "reactions"),
+            token,
+            pageQuery(page, 100),
+        )
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun commentReactions(repo: Repo, commentId: Long, token: String?, page: Int): Page<Reaction> {
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString(), "reactions"),
+            token,
+            pageQuery(page, 100),
+        )
+        return Page(json.decodeFromString(r.body), r.next)
+    }
+
+    suspend fun addIssueReaction(repo: Repo, number: Int, token: String, content: String): Reaction {
+        require(validReactionContent(content)) { "Unsupported reaction" }
+        val scopeAtStart = cacheScope
+        val payload = buildJsonObject { put("content", content) }.toString()
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "issues", number.toString(), "reactions"),
+            token, method = "POST", body = payload,
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.remove(scope, CacheKeys.workItem(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.workPrefix(repo.owner.login, repo.name))
+        }
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun removeIssueReaction(repo: Repo, number: Int, reactionId: Long, token: String) {
+        require(reactionId > 0) { "Invalid reaction" }
+        val scopeAtStart = cacheScope
+        request(
+            repoPath(repo.owner.login, repo.name, "issues", number.toString(), "reactions", reactionId.toString()),
+            token, method = "DELETE",
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.remove(scope, CacheKeys.workItem(repo.owner.login, repo.name, number))
+            cache.removePrefix(scope, CacheKeys.workPrefix(repo.owner.login, repo.name))
+        }
+    }
+
+    suspend fun addCommentReaction(repo: Repo, commentId: Long, token: String, content: String): Reaction {
+        require(validReactionContent(content)) { "Unsupported reaction" }
+        val scopeAtStart = cacheScope
+        val payload = buildJsonObject { put("content", content) }.toString()
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString(), "reactions"),
+            token, method = "POST", body = payload,
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.commentsRepoPrefix(repo.owner.login, repo.name))
+        }
+        return json.decodeFromString(r.body)
+    }
+
+    suspend fun removeCommentReaction(repo: Repo, commentId: Long, reactionId: Long, token: String) {
+        require(reactionId > 0) { "Invalid reaction" }
+        val scopeAtStart = cacheScope
+        request(
+            repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString(),
+                "reactions", reactionId.toString()),
+            token, method = "DELETE",
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.commentsRepoPrefix(repo.owner.login, repo.name))
+        }
+    }
+
+    suspend fun comment(repo: Repo, commentId: Long, token: String?): WorkComment {
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "issues", "comments", commentId.toString()),
+            token,
+        )
+        return json.decodeFromString(r.body)
+    }
+
     suspend fun work(repo: Repo, pulls: Boolean, state: String, token: String?, page: Int): Page<WorkItem> {
         val fetched = fetchCached(
             CacheKeys.work(repo.owner.login, repo.name, pulls, state, page),

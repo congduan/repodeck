@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-02
+
+### Added
+- Emoji reactions on issue/PR bodies and issue comments (REQ-11 part three): reaction chips show the server `reactions` summary (emoji + count) in canonical order for the 8 supported types (+1, -1, laugh, hooray, confused, heart, rocket, eyes). Signed-in users can tap a chip to toggle their own reaction or open the "Add reaction" menu to pick any supported type; signed-out users see read-only counts when present.
+- Reaction writes go through the GitHub Reactions REST API and the displayed counts and highlight come from an authoritative server re-fetch after the write (`workItem` for an issue/PR body, the uncached comment GET for an issue comment), never from optimistic guesses. Failures surface in `writeError` and leave the displayed state unchanged.
+- Reaction lists are paged up to 10 pages of 100 to locate the viewer's own reaction for the target; reaction lists themselves are not cached. When the list is still truncated after 10 pages and the viewer's matching reaction was not found, the toggle fails with an error instead of guessing. Writes invalidate the affected cached work item and work-list prefix (issue/PR body) or repository comment pages (comment). Pull request list payloads carry no reactions summary, so opening a pull request also reads the issue payload (`GET /issues/{number}`) to fill the body's reactions summary, guarded against overwriting a newer write.
+- Highlight state is learned per target on first toggle in the current selection and kept until the selection is refreshed or navigated away from; it reflects reactions toggled in this session until refreshed.
+
+### Changed
+- `Models.kt` adds `ReactionSummary`, `Reaction`, the `reactions` summary on `WorkItem` and `WorkComment`, the `REACTION_CONTENTS` whitelist and `validReactionContent` validation. `GitHubApi` adds `issueReactions`, `commentReactions`, `addIssueReaction`, `removeIssueReaction`, `addCommentReaction`, `removeCommentReaction` and `comment`, validating reaction content and reaction ids before any network call.
+- `DetailState` adds `workReactionsMine` and `commentReactionsMine`; `DeckViewModel.toggleReaction(number, commentId, content)` guards invalid content, signed-out state, missing detail and busy writes, uses the shared write path, and resets highlight state on selection, tab, ref, account and refresh changes. `applyWorkUpdate` and selection refresh now carry the refreshed reactions summary into matching list entries.
+- New pure helpers in `ui/Reactions.kt` map reaction content to emoji/name/count, build visible chips and toggle the viewer's set.
+
+### Tests
+- New JVM suite `ReactionsTest` (4 cases): `countFor` for all 8 fields and unknown content, `visibleReactions` canonical ordering/zero skipping/null summary, emoji and names for all 8 types plus unknown, and `toggleMine` add/remove/idempotence.
+- `GitHubApiTest` gains 6 cases: paged issue/comment reaction list paths, query parameters, auth header, parsing and Link pagination; add/remove issue and comment reaction endpoints and bodies; invalid content and non-positive ids rejected with no request; cache invalidation for issue/PR body and comment reaction writes scoped to the current account.
+- `DeckViewModelTest` gains 7 cases: adding a heart reaction on an issue body and applying the refetched summary; removing an existing own reaction; toggling a comment reaction and applying the refetched comment; signed-out toggle making no request; invalid content ignored with no request; truncated reaction enumeration rejected with an error and no write; and opening a pull request loading its body reactions summary from the issue endpoint.
+
+### Docs
+- README (English and Chinese), `SUPPORT.md`, `docs/ROADMAP.md` (REQ-11 v0.15.0 part three, left unchecked for the remaining items) and the project website describe issue/PR body and comment reactions, the 8 supported types, signed-out read-only counts and the remaining limitations: reactions on PR review comments and starting/submitting a review are not supported yet.
+
 ## [0.14.0] - 2027-01-02
 
 ### Added
