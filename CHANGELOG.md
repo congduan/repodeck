@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-02
+
+### Added
+- Replying to pull request inline review comments (REQ-11 part five). Signed-in users see a Reply action next to Quote on each review comment card; tapping it expands an inline reply box (`OutlinedTextField` with Cancel / Reply, at least 48 dp touch targets) inside that card, and only one card can be expanded at a time. Replies are submitted through `POST /repos/{owner}/{repo}/pulls/{number}/comments/{commentId}/replies` with a `{"body": "..."}` payload; the server-returned reply is deduplicated and appended to the pull request's review comments, with a "Reply posted" notice. Signed-out users do not see the Reply action.
+- Replies are `PullReviewComment` objects carrying `in_reply_to_id`; their cards show a small Reply label next to the date and reuse the existing author, path, `diff_hunk`, Markdown body and reaction rendering (reaction toggles use the existing review-comment reactions endpoint).
+
+### Changed
+- `Models.kt` adds `in_reply_to_id` (`inReplyToId`) to `PullReviewComment`. `GitHubApi` adds `replyToPullReviewComment`, validating the pull request number, comment id and non-blank body before any network call, and after success invalidating only the current account scope's cached pull review comment pages for that repository (the endpoint creates no issue timeline event, so the timeline cache is untouched). `DeckViewModel` adds `replyToReviewComment(number, commentId, body)` with blank and invalid target guards, the existing signed-in write path, `writeGeneration++`, and a `detailGeneration` plus selected pull request guard so late results cannot affect another selection. When the tapped card is itself a reply, the POST target resolves at call time to the thread's top-level comment id (`inReplyToId`), because the replies endpoint rejects replies to replies; the server-returned reply is still appended or replaced by its own id.
+- Pull-to-refresh and review-comment pagination reconcile replies with generation-confirmed overrides (`reviewReplyOverrides`), mirroring reaction overrides: `replyToReviewComment` advances `writeGeneration` and records the confirmed reply with that generation after the POST succeeds, and both fetch paths re-apply overrides newer than the fetch start (replacing matching ids and appending missing overrides sorted by id) while pruning older ones, so an in-flight refresh or load cannot erase a successfully posted reply. Reply overrides are applied before reaction overrides, so reactions confirmed on a reply are not reverted by an in-flight refresh.
+- Reply draft and expanded state are keyed by the repository and the selected work item and cleared on navigation, returning to the list and account switches. The draft is retained while the reply is being submitted and cleared only after the server confirms success, so a failed submission keeps the text for retrying as-is.
+- `ReviewCommentCard` renders the Reply action in the same row as Quote (when signed in), the inline reply composer with Cancel / Reply, and the Reply marker for replies.
+
+### Tests
+- `GitHubApiTest` gains 3 cases: successful reply POST path, method, JSON body, Authorization header and `in_reply_to_id` parsing; blank body, non-positive comment id and non-positive pull request number rejected with no request; cache invalidation limited to the current scope's pull review comment pages for that repository (other scopes, other repositories and timeline untouched).
+- `DeckViewModelTest` gains 9 cases: successful reply sends one POST, appends the server reply without duplicates and shows "Reply posted"; blank body and invalid targets make no request; signed-out reply makes no request; API failure sets `writeError`, resets `writeBusy` and leaves review comments unchanged; a delayed reply after Back and selecting another pull request does not pollute the new selection (synchronized on the gated response and cancelled write job completion, no fixed sleeps, latch released in `finally`); replying from a reply card targets the thread's top-level comment id; a stale pull-to-refresh comments response arriving after a reply keeps the confirmed reply with its notice; a server reply whose id already exists replaces the existing entry with the server content; and a refresh in flight while a reply is posted and reacted to keeps the appended reply with its confirmed reaction summary.
+
+### Docs
+- README (English and Chinese), `SUPPORT.md`, `docs/ROADMAP.md` (REQ-11 v0.17.0 part five, remaining item narrowed to starting or submitting a review, still unchecked) and the project website describe replying to PR inline review comments; starting or submitting a review remains unsupported.
+
 ## [0.16.0] - 2027-01-02
 
 ### Added

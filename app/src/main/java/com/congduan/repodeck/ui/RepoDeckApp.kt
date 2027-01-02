@@ -786,6 +786,14 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         var workEdit by remember(work?.number) { mutableStateOf(false) }
         var commentEdit by remember(work?.number) { mutableStateOf<WorkComment?>(null) }
         var commentText by remember(work?.number) { mutableStateOf("") }
+        var replyTarget by remember(d.repo.id, work?.number) { mutableStateOf<Long?>(null) }
+        var replyText by remember(d.repo.id, work?.number) { mutableStateOf("") }
+        LaunchedEffect(d.replyPostedSeq) {
+            if (d.replyPostedSeq > 0L && replyTarget == d.replyPostedCommentId) {
+                replyTarget = null
+                replyText = ""
+            }
+        }
         if (work != null && workEdit) WorkEditDialog(work, d.writeBusy,
             onDismiss = { workEdit = false },
             onSave = { title, body -> workEdit = false; vm.editWork(work.number, work.pullRequest != null, title, body) })
@@ -854,6 +862,25 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                                 onQuote = if (signedIn) ({
                                     commentText = quoteComment(comment.body.orEmpty(), commentText)
                                 }) else null,
+                                onReply = if (signedIn) ({
+                                    if (replyTarget == comment.id) {
+                                        replyTarget = null
+                                        replyText = ""
+                                    } else {
+                                        replyTarget = comment.id
+                                        replyText = ""
+                                    }
+                                }) else null,
+                                replyExpanded = replyTarget == comment.id,
+                                replyText = replyText,
+                                onReplyTextChange = { if (replyTarget == comment.id) replyText = it },
+                                onSubmitReply = {
+                                    vm.replyToReviewComment(work.number, comment.id, replyText)
+                                },
+                                onCancelReply = {
+                                    replyTarget = null
+                                    replyText = ""
+                                },
                                 reactionsMine = d.reviewCommentReactionsMine[comment.id].orEmpty(),
                                 canReact = signedIn,
                                 reactionEnabled = signedIn && !d.writeBusy,
@@ -1365,6 +1392,12 @@ private fun ReviewCommentCard(
     c: PullReviewComment,
     busy: Boolean,
     onQuote: (() -> Unit)?,
+    onReply: (() -> Unit)? = null,
+    replyExpanded: Boolean = false,
+    replyText: String = "",
+    onReplyTextChange: (String) -> Unit = {},
+    onSubmitReply: () -> Unit = {},
+    onCancelReply: () -> Unit = {},
     reactionsMine: Set<String> = emptySet(),
     canReact: Boolean = false,
     reactionEnabled: Boolean = false,
@@ -1380,6 +1413,10 @@ private fun ReviewCommentCard(
                 Avatar(c.user, 28)
                 Text(c.user?.login ?: "ghost", fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                if (c.inReplyToId != null) {
+                    Text("Reply", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text(c.createdAt?.take(10).orEmpty(), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1393,8 +1430,24 @@ private fun ReviewCommentCard(
                 linkBase = linkBase, imageBase = imageBase, onLinkClick = onLinkClick)
             ReactionBar(summary = c.reactions, mine = reactionsMine, canReact = canReact,
                 enabled = reactionEnabled, onToggle = onReaction)
-            if (onQuote != null) Row {
-                TextButton(onClick = onQuote, enabled = !busy) { Text("Quote") }
+            if (onQuote != null || onReply != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onQuote != null) TextButton(onClick = onQuote, enabled = !busy,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Quote") }
+                if (onReply != null) TextButton(onClick = onReply, enabled = !busy,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Reply") }
+            }
+            if (replyExpanded && onReply != null) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = replyText, onValueChange = onReplyTextChange,
+                        label = { Text("Write a reply") }, minLines = 2, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                        TextButton(onClick = onCancelReply, enabled = !busy,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Cancel") }
+                        Button(onClick = onSubmitReply, enabled = replyText.isNotBlank() && !busy,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("Reply") }
+                    }
+                }
             }
         }
     }

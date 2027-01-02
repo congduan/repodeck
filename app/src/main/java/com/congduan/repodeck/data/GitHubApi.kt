@@ -739,6 +739,29 @@ class GitHubApi internal constructor(
         return json.decodeFromString(r.body)
     }
 
+    suspend fun replyToPullReviewComment(
+        repo: Repo,
+        number: Int,
+        commentId: Long,
+        token: String,
+        body: String,
+    ): PullReviewComment {
+        require(number > 0) { "Invalid pull request number" }
+        require(commentId > 0) { "Invalid review comment id" }
+        require(body.isNotBlank()) { "Reply body cannot be blank" }
+        val scopeAtStart = cacheScope
+        val payload = buildJsonObject { put("body", body) }.toString()
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "comments",
+                commentId.toString(), "replies"),
+            token, method = "POST", body = payload,
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.pullReviewCommentsRepoPrefix(repo.owner.login, repo.name))
+        }
+        return json.decodeFromString(r.body)
+    }
+
     suspend fun pullReviewCommentReactions(repo: Repo, commentId: Long, token: String?, page: Int): Page<Reaction> {
         val r = request(
             repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString(), "reactions"),

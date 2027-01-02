@@ -1259,4 +1259,60 @@ class GitHubApiTest {
         assertNotNull(cache.snapshot("acct-2", page7))
         assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsRepoPrefix("demo", "project")))
     }
+
+    @Test fun replyToPullReviewCommentPostsBodyAndParsesReply() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":555,"user":{"login":"alice"},"body":"Thanks","path":"a.txt","in_reply_to_id":123,"created_at":"2027-01-02T10:00:00Z"}"""
+        ))
+        val reply = api.replyToPullReviewComment(repo, 7, 123, "test-token", "Thanks")
+        assertEquals(555L, reply.id)
+        assertEquals(123L, reply.inReplyToId)
+        assertEquals("Thanks", reply.body)
+        assertEquals("alice", reply.user?.login)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/pulls/7/comments/123/replies", req.requestUrl!!.encodedPath)
+        assertEquals("""{"body":"Thanks"}""", req.body.readUtf8())
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+    }
+
+    @Test fun invalidReplyInputsAreRejectedBeforeNetwork() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        assertTrue(runCatching { api.replyToPullReviewComment(repo, 7, 123, "tok", "  \n ") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.replyToPullReviewComment(repo, 7, 0, "tok", "Thanks") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.replyToPullReviewComment(repo, 7, -1, "tok", "Thanks") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.replyToPullReviewComment(repo, 0, 123, "tok", "Thanks") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.replyToPullReviewComment(repo, -1, 123, "tok", "Thanks") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun replyInvalidatesRepositoryReviewCommentPagesOnlyInOwnScope() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val page7 = CacheKeys.pullReviewComments("demo", "project", 7, 1)
+        val page8 = CacheKeys.pullReviewComments("demo", "project", 8, 1)
+        val otherRepo = CacheKeys.pullReviewComments("demo", "other", 7, 1)
+        val timeline7 = CacheKeys.timeline("demo", "project", 7)
+        listOf(page7, page8, otherRepo, timeline7).forEach { cache.seed("acct-1", it, "[]") }
+        cache.seed("acct-2", page7, "[]")
+
+        server.enqueue(MockResponse().setBody(
+            """{"id":555,"user":{"login":"alice"},"body":"Thanks","in_reply_to_id":123}"""
+        ))
+        api.replyToPullReviewComment(repo, 7, 123, "tok", "Thanks")
+
+        assertNull(cache.snapshot("acct-1", page7))
+        assertNull(cache.snapshot("acct-1", page8))
+        assertNotNull(cache.snapshot("acct-1", otherRepo))
+        assertNotNull(cache.snapshot("acct-1", timeline7))
+        assertNotNull(cache.snapshot("acct-2", page7))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsRepoPrefix("demo", "project")))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.timelinePrefix("demo", "project", 7)))
+    }
 }
