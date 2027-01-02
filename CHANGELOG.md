@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
+### Added
+- Pull request review submission (REQ-11 part six, final part). Signed-in users see a Review button (at least 48 dp) on the pull request detail screen, including for pull requests with no reviews yet, and open a dialog offering Approve, Request changes or Comment with a multiline Markdown body (Comment is the default). Comment and Request changes require a non-blank body; Approve accepts an optional body. Submission posts to `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with a JSON `{"event": ..., "body": ...}` payload where `body` is omitted when blank. The server-returned `PullReview` is appended to the review list (or replaces an existing entry with the same id using the server content) and the "Review submitted" notice is shown. The dialog closes and clears its draft only after a confirmed success; a failed submission keeps the draft for retry. Signed-out users do not see the Review action.
+- SVG images in Markdown content and avatars (vendor logos, badges) now render through the shared image loader's SVG decoder (`coil-svg` dependency and a `SvgDecoder` component in the application image loader).
+
+### Changed
+- `Models.kt` adds `REVIEW_EVENTS` (APPROVE, REQUEST_CHANGES, COMMENT) and `validReviewEvent`. `GitHubApi` adds `submitPullReview`, validating the pull request number, event whitelist, required body for Request changes / Comment and a 65,536-character body limit before any network call; after success it invalidates only the current account scope's cached review pages for that pull request.
+- `DeckViewModel` adds `submitReview(number, event, body)` with input guards, a `detailGeneration` and selected pull request guard, and `writeGeneration` handling. `DetailState` adds `reviewSubmitOverrides` and `reviewPostedSeq`, reset with the other selection-scoped state. Pull context loads and review "Load more" pagination reconcile confirmed reviews with generation-confirmed overrides, so an in-flight refresh or page load started before a successful submission cannot erase the confirmed review while later refreshes prune superseded overrides.
+- `RepoDeckApp` adds the Review button and the `ReviewDialog` (selectable radio-style action rows, multiline body field, required-body and over-length hints, busy/error feedback inside the dialog, Cancel and Submit with Submit disabled while busy, over the 65,536-character limit or while a required body is blank; Cancel disabled while a write is in flight).
+
+### Tests
+- `GitHubApiTest` gains 5 cases: submit POST path, method, JSON body, Authorization header and `PullReview` parsing; blank-body Approve omits the `body` key; invalid event, non-positive pull request number, blank body for Comment / Request changes and over-long body rejected with no request; cache invalidation limited to the current scope and that pull request's review pages (other scopes, other pull requests, review comments, timeline and work item untouched); and a Request changes submission with a body of exactly 65,536 characters succeeds with leading whitespace preserved in the payload.
+- `DeckViewModelTest` gains 10 cases: successful Approve posts once, appends the server review without duplicates and shows "Review submitted" with a positive sequence; signed-out submit makes no request; invalid inputs (blank required body, invalid event, non-positive number, over-long body) make no request; API failure sets `writeError`, resets `writeBusy` and leaves reviews unchanged; a delayed response after Back and selecting another pull request does not pollute the new selection; a refresh started before submission keeps the confirmed review via override; a server review with an existing id replaces the stored entry with the server content; a failed initial review load arriving after a successful submission keeps the confirmed review; and a refresh after a successful submission prunes the superseded override while keeping the server-returned review; plus a direct review reload after submission that adopts the newer server body and clears the stale override.
+
+### Docs
+- README (English and Chinese), `SUPPORT.md`, `docs/ROADMAP.md` (REQ-11 part six and checked off; P0 full issue/PR discussions checked; REQ-09 notes the review submission part and stays open for file diffs, checks and explicit merge confirmation) and the project website describe pull request review submission and the remaining limitations (dismissing reviews and explicit merge confirmations are not supported).
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.congduan.repodeck.BuildConfig
@@ -788,10 +790,21 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
         var commentText by remember(work?.number) { mutableStateOf("") }
         var replyTarget by remember(d.repo.id, work?.number) { mutableStateOf<Long?>(null) }
         var replyText by remember(d.repo.id, work?.number) { mutableStateOf("") }
+        var reviewOpen by remember(d.repo.id, work?.number) { mutableStateOf(false) }
+        var reviewEvent by remember(d.repo.id, work?.number) { mutableStateOf("COMMENT") }
+        var reviewBody by remember(d.repo.id, work?.number) { mutableStateOf("") }
+        var reviewSeqAtOpen by remember(d.repo.id, work?.number) { mutableStateOf(0L) }
         LaunchedEffect(d.replyPostedSeq) {
             if (d.replyPostedSeq > 0L && replyTarget == d.replyPostedCommentId) {
                 replyTarget = null
                 replyText = ""
+            }
+        }
+        LaunchedEffect(d.reviewPostedSeq) {
+            if (reviewOpen && d.reviewPostedSeq > reviewSeqAtOpen) {
+                reviewOpen = false
+                reviewEvent = "COMMENT"
+                reviewBody = ""
             }
         }
         if (work != null && workEdit) WorkEditDialog(work, d.writeBusy,
@@ -802,6 +815,16 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
                 onDismiss = { commentEdit = null },
                 onSave = { body -> commentEdit = null; vm.editComment(work.number, target.id, body) })
         }
+        if (reviewOpen && work != null) ReviewDialog(
+            busy = d.writeBusy,
+            action = reviewEvent,
+            onActionChange = { reviewEvent = it },
+            body = reviewBody,
+            onBodyChange = { reviewBody = it },
+            error = d.writeError,
+            onDismiss = { reviewOpen = false },
+            onSubmit = { vm.submitReview(work.number, reviewEvent, reviewBody) },
+        )
         val workListState = rememberLazyListState()
         val bodyState = rememberMarkdownCardState(
             source = work?.body ?: release?.body ?: "No description provided.",
@@ -846,6 +869,14 @@ private fun DetailScreen(d: DetailState, account: User?, vm: DeckViewModel, modi
             }
             if (work != null) {
                 if (isPull) {
+                    if (signedIn) item {
+                        OutlinedButton(onClick = {
+                            reviewSeqAtOpen = d.reviewPostedSeq
+                            reviewOpen = true
+                        }, enabled = !d.writeBusy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Review")
+                        }
+                    }
                     if (d.pullReviews.isNotEmpty()) {
                         item { Text("Reviews", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                         items(d.pullReviews, key = { "review-${it.id}" }) { review ->
@@ -1485,6 +1516,81 @@ private fun WorkEditDialog(work: WorkItem, busy: Boolean, onDismiss: () -> Unit,
         },
         confirmButton = {
             TextButton(onClick = { onSave(title.trim(), body) }, enabled = title.isNotBlank() && !busy) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ReviewDialog(
+    busy: Boolean,
+    action: String,
+    onActionChange: (String) -> Unit,
+    body: String,
+    onBodyChange: (String) -> Unit,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val requiresBody = action != "APPROVE"
+    val tooLong = body.length > 65536
+    val options = listOf(
+        "APPROVE" to "Approve",
+        "REQUEST_CHANGES" to "Request changes",
+        "COMMENT" to "Comment",
+    )
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Submit review") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                options.forEach { (value, label) ->
+                    val selected = action == value
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .selectable(selected = selected, enabled = !busy, role = Role.RadioButton) {
+                                onActionChange(value)
+                            }
+                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected, onClick = null, enabled = !busy)
+                        Text(label, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (requiresBody) {
+                    Text("A review body is required.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = onBodyChange,
+                    label = { Text("Review body") },
+                    enabled = !busy,
+                    isError = tooLong,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
+                )
+                if (tooLong) {
+                    Text("Review body is too long (maximum 65,536 characters).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                if (!busy && error != null) {
+                    Text(error, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSubmit,
+                enabled = !busy && !tooLong && (!requiresBody || body.isNotBlank())) {
+                Text("Submit")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
     )

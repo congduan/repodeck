@@ -103,6 +103,10 @@ val REACTION_CONTENTS: List<String> = listOf("+1", "-1", "laugh", "hooray", "con
 
 fun validReactionContent(content: String): Boolean = content in REACTION_CONTENTS
 
+val REVIEW_EVENTS: List<String> = listOf("APPROVE", "REQUEST_CHANGES", "COMMENT")
+
+fun validReviewEvent(event: String): Boolean = event in REVIEW_EVENTS
+
 @Serializable
 data class PullBranchRef(val ref: String = "")
 

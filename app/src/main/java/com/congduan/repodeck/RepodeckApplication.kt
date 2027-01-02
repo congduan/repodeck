@@ -3,6 +3,7 @@ package com.congduan.repodeck
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.congduan.repodeck.data.cache.CacheDatabase
@@ -25,6 +26,10 @@ class RepodeckApplication : Application(), ImageLoaderFactory {
                     .directory(cacheDir.resolve("image_cache"))
                     .maxSizeBytes(48L * 1024 * 1024)
                     .build()
+            }
+            .components {
+                // Coil has no built-in SVG support; README logos and badges are often SVG.
+                add(SvgDecoder.Factory())
             }
             .build()
 }

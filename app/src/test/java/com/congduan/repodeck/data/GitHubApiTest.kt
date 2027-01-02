@@ -1315,4 +1315,96 @@ class GitHubApiTest {
         assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsRepoPrefix("demo", "project")))
         assertFalse(cache.removedPrefixes.contains(CacheKeys.timelinePrefix("demo", "project", 7)))
     }
+
+    @Test fun submitPullReviewPostsEventAndBodyAndParsesReview() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody(
+            """{"id":601,"user":{"login":"alice"},"state":"COMMENTED","body":"Please fix","submitted_at":"2027-01-02T10:00:00Z"}"""
+        ))
+        val review = api.submitPullReview(repo, 7, "test-token", "COMMENT", "Please fix")
+        assertEquals(601L, review.id)
+        assertEquals("alice", review.user?.login)
+        assertEquals("COMMENTED", review.state)
+        assertEquals("Please fix", review.body)
+        assertEquals("2027-01-02T10:00:00Z", review.submittedAt)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/pulls/7/reviews", req.requestUrl!!.encodedPath)
+        assertEquals("""{"event":"COMMENT","body":"Please fix"}""", req.body.readUtf8())
+        assertEquals("Bearer test-token", req.getHeader("Authorization"))
+    }
+
+    @Test fun approveWithBlankBodyOmitsBodyKey() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":602,"state":"APPROVED"}"""))
+        val review = api.submitPullReview(repo, 7, "tok", "APPROVE", "  \n ")
+        assertEquals(602L, review.id)
+        assertEquals("APPROVED", review.state)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/repos/demo/project/pulls/7/reviews", req.requestUrl!!.encodedPath)
+        assertEquals("""{"event":"APPROVE"}""", req.body.readUtf8())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun invalidReviewInputsAreRejectedBeforeNetwork() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        assertTrue(runCatching { api.submitPullReview(repo, 7, "tok", "DISMISS", "x") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.submitPullReview(repo, 0, "tok", "APPROVE", "") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.submitPullReview(repo, -1, "tok", "APPROVE", "") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.submitPullReview(repo, 7, "tok", "COMMENT", "  \n ") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.submitPullReview(repo, 7, "tok", "REQUEST_CHANGES", "") }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { api.submitPullReview(repo, 7, "tok", "APPROVE", "a".repeat(65537)) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun submitReviewInvalidatesOnlyThatPullReviewPagesInOwnScope() = runTest {
+        val cache = useCache("acct-1")
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        val reviews7p1 = CacheKeys.pullReviews("demo", "project", 7, 1)
+        val reviews7p2 = CacheKeys.pullReviews("demo", "project", 7, 2)
+        val reviews8p1 = CacheKeys.pullReviews("demo", "project", 8, 1)
+        val comments7 = CacheKeys.pullReviewComments("demo", "project", 7, 1)
+        val timeline7 = CacheKeys.timeline("demo", "project", 7)
+        val work7 = CacheKeys.workItem("demo", "project", 7)
+        listOf(reviews7p1, reviews7p2, reviews8p1, comments7, timeline7, work7)
+            .forEach { cache.seed("acct-1", it, "{}") }
+        cache.seed("acct-2", reviews7p1, "{}")
+
+        server.enqueue(MockResponse().setBody("""{"id":603,"state":"APPROVED"}"""))
+        api.submitPullReview(repo, 7, "tok", "APPROVE", "")
+
+        assertNull(cache.snapshot("acct-1", reviews7p1))
+        assertNull(cache.snapshot("acct-1", reviews7p2))
+        assertNotNull(cache.snapshot("acct-1", reviews8p1))
+        assertNotNull(cache.snapshot("acct-1", comments7))
+        assertNotNull(cache.snapshot("acct-1", timeline7))
+        assertNotNull(cache.snapshot("acct-1", work7))
+        assertNotNull(cache.snapshot("acct-2", reviews7p1))
+        assertTrue(cache.removedPrefixes.contains(CacheKeys.pullReviewsPrefix("demo", "project", 7)))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.pullReviewsPrefix("demo", "project", 8)))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.pullReviewCommentsPrefix("demo", "project", 7)))
+        assertFalse(cache.removedPrefixes.contains(CacheKeys.timelinePrefix("demo", "project", 7)))
+    }
+
+    @Test fun submitRequestChangesAcceptsMaxLengthBodyAndPreservesWhitespace() = runTest {
+        val repo = Repo(1, "project", "demo/project", User("demo"), htmlUrl = "https://github.com/demo/project")
+        server.enqueue(MockResponse().setBody("""{"id":604,"state":"CHANGES_REQUESTED","body":"note"}"""))
+        val body = "  " + "a".repeat(65_534)
+        assertEquals(65_536, body.length)
+        val review = api.submitPullReview(repo, 7, "tok", "REQUEST_CHANGES", body)
+        assertEquals("CHANGES_REQUESTED", review.state)
+        val req = server.takeRequest()
+        assertEquals("/repos/demo/project/pulls/7/reviews", req.requestUrl!!.encodedPath)
+        val sent = req.body.readUtf8()
+        assertTrue(sent.startsWith("""{"event":"REQUEST_CHANGES","body":"  aaa"""))
+        assertTrue(sent.endsWith("""aaa"}"""))
+        assertTrue(sent.contains("a".repeat(65_534)))
+    }
 }

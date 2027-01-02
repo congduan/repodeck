@@ -762,6 +762,34 @@ class GitHubApi internal constructor(
         return json.decodeFromString(r.body)
     }
 
+    suspend fun submitPullReview(
+        repo: Repo,
+        number: Int,
+        token: String,
+        event: String,
+        body: String?,
+    ): PullReview {
+        require(number > 0) { "Invalid pull request number" }
+        require(validReviewEvent(event)) { "Unsupported review event" }
+        if (event == "REQUEST_CHANGES" || event == "COMMENT") {
+            require(!body.isNullOrBlank()) { "Review body cannot be blank" }
+        }
+        require(body == null || body.length <= 65536) { "Review body too long" }
+        val scopeAtStart = cacheScope
+        val payload = buildJsonObject {
+            put("event", event)
+            if (!body.isNullOrBlank()) put("body", body)
+        }.toString()
+        val r = request(
+            repoPath(repo.owner.login, repo.name, "pulls", number.toString(), "reviews"),
+            token, method = "POST", body = payload,
+        )
+        invalidateScope(scopeAtStart) { cache, scope ->
+            cache.removePrefix(scope, CacheKeys.pullReviewsPrefix(repo.owner.login, repo.name, number))
+        }
+        return json.decodeFromString(r.body)
+    }
+
     suspend fun pullReviewCommentReactions(repo: Repo, commentId: Long, token: String?, page: Int): Page<Reaction> {
         val r = request(
             repoPath(repo.owner.login, repo.name, "pulls", "comments", commentId.toString(), "reactions"),

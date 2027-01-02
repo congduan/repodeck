@@ -2641,4 +2641,439 @@ class DeckViewModelTest {
         assertTrue(d.reviewCommentReactionsMine[900L]?.contains("heart") == true)
         assertNull(d.writeError)
     }
+
+    private fun openSamplePull(vm: DeckViewModel) {
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single { it.number == 7 })
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.pullReviews.isNotEmpty()
+        }
+    }
+
+    @Test
+    fun submitReviewAppendsServerReviewAndShowsNotice() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}""")
+            } else {
+                json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+            }
+        }
+        openSamplePull(vm)
+        vm.submitReview(7, "APPROVE", "LGTM")
+        awaitUntil("review applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                d.pullReviews.any { it.id == 900L }
+        }
+        val d = vm.state.value.detail!!
+        assertNull(d.writeError)
+        assertTrue(d.reviewPostedSeq > 0L)
+        assertEquals(listOf(1L, 900L), d.pullReviews.map { it.id })
+        assertEquals(2, d.pullReviews.map { it.id }.distinct().size)
+        assertEquals("alice", d.pullReviews.single { it.id == 900L }.user?.login)
+        val posts = requests.filter { it.path == "/repos/demo/sample/pulls/7/reviews" && it.method == "POST" }
+        assertEquals(1, posts.size)
+        assertEquals("Bearer tok-alice", posts.single().auth)
+    }
+
+    @Test
+    fun signedOutSubmitReviewMakesNoRequest() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm()
+        awaitInitialIdle(vm)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        openSamplePull(vm)
+        val before = requests.size
+        vm.submitReview(7, "APPROVE", "")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        val d = vm.state.value.detail!!
+        assertFalse(d.writeBusy)
+        assertNull(d.writeNotice)
+        assertNull(d.writeError)
+        assertEquals(listOf(1L), d.pullReviews.map { it.id })
+        assertEquals(0L, d.reviewPostedSeq)
+    }
+
+    @Test
+    fun submitReviewRejectsInvalidInputsBeforeNetwork() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        openSamplePull(vm)
+        val before = requests.size
+        val beforeReviews = vm.state.value.detail!!.pullReviews
+        vm.submitReview(7, "REQUEST_CHANGES", "  \n ")
+        vm.submitReview(7, "COMMENT", "")
+        vm.submitReview(7, "DISMISS", "x")
+        vm.submitReview(0, "APPROVE", "")
+        vm.submitReview(-1, "APPROVE", "")
+        vm.submitReview(7, "APPROVE", "a".repeat(65537))
+        mainDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, requests.size)
+        val d = vm.state.value.detail!!
+        assertFalse(d.writeBusy)
+        assertNull(d.writeNotice)
+        assertNull(d.writeError)
+        assertEquals(beforeReviews, d.pullReviews)
+        assertEquals(0L, d.reviewPostedSeq)
+        assertTrue(d.reviewSubmitOverrides.isEmpty())
+    }
+
+    @Test
+    fun submitReviewFailureKeepsReviewsAndResetsBusy() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                json("""{"message":"boom"}""", 500)
+            } else {
+                json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+            }
+        }
+        openSamplePull(vm)
+        val before = vm.state.value.detail!!.pullReviews
+        vm.submitReview(7, "COMMENT", "Please fix")
+        awaitUntil("review failure recorded") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeError != null
+        }
+        val d = vm.state.value.detail!!
+        assertNotNull(d.writeError)
+        assertNull(d.writeNotice)
+        assertFalse(d.writeBusy)
+        assertEquals(0L, d.reviewPostedSeq)
+        assertEquals(before, d.pullReviews)
+        assertTrue(d.reviewSubmitOverrides.isEmpty())
+        assertEquals(1, requests.count {
+            it.path == "/repos/demo/sample/pulls/7/reviews" && it.method == "POST"
+        })
+    }
+
+    @Test
+    fun lateReviewDoesNotPolluteNewSelection() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val reviewStarted = CountDownLatch(1)
+        val releaseReview = CountDownLatch(1)
+        val reviewAnswered = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}},{"id":101,"number":8,"title":"Other","state":"open","html_url":"https://github.com/demo/sample/pull/8","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/issues/8"] = {
+            json("""{"id":101,"number":8,"title":"Other","state":"open","html_url":"https://github.com/demo/sample/pull/8","pull_request":{}}""")
+        }
+        handlers["/repos/demo/sample/pulls/8"] = {
+            json("""{"number":8,"state":"open","merged":false,"draft":false,"head":{"ref":"feature/y"},"base":{"ref":"main"},"additions":1,"deletions":0,"changed_files":1}""")
+        }
+        handlers["/repos/demo/sample/pulls/8/reviews"] = { json("[]") }
+        handlers["/repos/demo/sample/pulls/8/comments"] = {
+            json("""[{"id":3,"user":{"login":"erin"},"body":"Other comment","path":"b.txt","created_at":"2027-01-01T11:00:00Z"}]""")
+        }
+        handlers["/repos/demo/sample/issues/8/timeline"] = { json("[]") }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                reviewStarted.countDown()
+                try {
+                    assertTrue("review response not released", releaseReview.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseReview.countDown()
+                }
+                val response = json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM"}""")
+                reviewAnswered.countDown()
+                response
+            } else {
+                json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+            }
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.map { it.number } == listOf(7, 8) && !d.loading
+        }
+        val work7 = vm.state.value.detail!!.work.single { it.number == 7 }
+        val work8 = vm.state.value.detail!!.work.single { it.number == 8 }
+        vm.showWork(work7)
+        awaitUntil("pull context loaded") {
+            val d = vm.state.value.detail
+            d?.selectedWork?.number == 7 && !d.pullContextLoading && d.pullReviews.any { it.id == 1L }
+        }
+        vm.submitReview(7, "APPROVE", "LGTM")
+        awaitUntil("review POST started") { reviewStarted.count == 0L }
+        try {
+            assertTrue(requests.any {
+                it.path == "/repos/demo/sample/pulls/7/reviews" && it.method == "POST"
+            })
+            assertTrue(vm.back())
+            vm.showWork(work8)
+            awaitUntil("second pull context loaded") {
+                val d = vm.state.value.detail
+                d?.selectedWork?.number == 8 && !d.pullContextLoading && !d.commentsLoading &&
+                    d.pullReviews.isEmpty() && d.reviewComments.map { it.id } == listOf(3L)
+            }
+            releaseReview.countDown()
+            assertTrue("review response not answered", reviewAnswered.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseReview.countDown()
+        }
+        awaitUntil("cancelled review write job finished") { vm.writeJobFinished() }
+        val d = vm.state.value.detail!!
+        assertEquals(8, d.selectedWork?.number)
+        assertTrue(d.pullReviews.isEmpty())
+        assertFalse(d.writeBusy)
+        assertNull(d.writeError)
+        assertTrue(d.writeNotice != "Review submitted")
+        assertTrue(d.reviewSubmitOverrides.isEmpty())
+    }
+
+    @Test
+    fun refreshDuringReviewSubmitKeepsConfirmedReview() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val reviewGets = java.util.concurrent.atomic.AtomicInteger(0)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}""")
+            } else {
+                if (reviewGets.incrementAndGet() > 1) {
+                    refreshStarted.countDown()
+                    try {
+                        assertTrue("refresh reviews not released", releaseRefresh.await(5, TimeUnit.SECONDS))
+                    } finally {
+                        releaseRefresh.countDown()
+                    }
+                }
+                json("""[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]""")
+            }
+        }
+        openSamplePull(vm)
+        vm.refreshSelected()
+        assertTrue(vm.state.value.detail?.selectionRefreshing == true)
+        awaitUntil("refresh reviews started") { refreshStarted.count == 0L }
+        try {
+            vm.submitReview(7, "APPROVE", "LGTM")
+            awaitUntil("review applied") {
+                val d = vm.state.value.detail
+                d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                    d.pullReviews.any { it.id == 900L }
+            }
+            releaseRefresh.countDown()
+            awaitUntil("refresh finished") {
+                val d = vm.state.value.detail
+                d?.selectionRefreshing == false && !d.pullContextLoading
+            }
+        } finally {
+            releaseRefresh.countDown()
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf(1L, 900L), d.pullReviews.map { it.id })
+        val review = d.pullReviews.single { it.id == 900L }
+        assertEquals("alice", review.user?.login)
+        assertEquals("LGTM", review.body)
+        assertEquals("Review submitted", d.writeNotice)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun submitReviewReplacesExistingReviewWithServerContent() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"Updated","submitted_at":"2027-01-02T10:05:00Z"}""")
+            } else {
+                json("""[{"id":900,"user":{"login":"alice"},"state":"COMMENTED","body":"Old","submitted_at":"2027-01-02T10:00:00Z"}]""")
+            }
+        }
+        openSamplePull(vm)
+        vm.submitReview(7, "APPROVE", "Updated")
+        awaitUntil("review applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                d.pullReviews.singleOrNull { it.id == 900L }?.body == "Updated"
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf(900L), d.pullReviews.map { it.id })
+        val review = d.pullReviews.single()
+        assertEquals("Updated", review.body)
+        assertEquals("APPROVED", review.state)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun failedInitialReviewLoadAfterSubmitKeepsConfirmedReview() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        val reviewsStarted = CountDownLatch(1)
+        val releaseReviews = CountDownLatch(1)
+        val reviewAnswered = CountDownLatch(1)
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}""")
+            } else {
+                reviewsStarted.countDown()
+                try {
+                    assertTrue("initial reviews not released", releaseReviews.await(5, TimeUnit.SECONDS))
+                } finally {
+                    releaseReviews.countDown()
+                }
+                val response = json("""{"message":"boom"}""", 500)
+                reviewAnswered.countDown()
+                response
+            }
+        }
+        vm.openRepo(sampleRepo())
+        awaitUntil("detail loaded") {
+            val d = vm.state.value.detail
+            d?.loading == false && d?.readmeLoaded == true
+        }
+        vm.selectDetailTab(DetailTab.Pulls)
+        awaitUntil("pull list loaded") {
+            val d = vm.state.value.detail
+            d?.tab == DetailTab.Pulls && d.work.any { it.number == 7 } && !d.loading
+        }
+        vm.showWork(vm.state.value.detail!!.work.single { it.number == 7 })
+        awaitUntil("initial reviews GET started") { reviewsStarted.count == 0L }
+        try {
+            vm.submitReview(7, "APPROVE", "LGTM")
+            awaitUntil("review applied") {
+                val d = vm.state.value.detail
+                d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                    d.pullReviews.any { it.id == 900L }
+            }
+            releaseReviews.countDown()
+            assertTrue("initial reviews response not answered", reviewAnswered.await(5, TimeUnit.SECONDS))
+        } finally {
+            releaseReviews.countDown()
+        }
+        awaitUntil("pull context failure recorded") {
+            val d = vm.state.value.detail
+            d?.pullContextLoading == false && d.pullContextError != null
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf(900L), d.pullReviews.map { it.id })
+        assertEquals("LGTM", d.pullReviews.single().body)
+        assertEquals("Review submitted", d.writeNotice)
+        assertFalse(d.writeBusy)
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun refreshAfterSubmitPrunesOverrideAndKeepsServerReview() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var posted = false
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                posted = true
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}""")
+            } else {
+                val items = if (posted) {
+                    """[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"},{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}]"""
+                } else {
+                    """[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-01T10:00:00Z"}]"""
+                }
+                json(items)
+            }
+        }
+        openSamplePull(vm)
+        vm.submitReview(7, "APPROVE", "LGTM")
+        awaitUntil("review applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                d.pullReviews.any { it.id == 900L }
+        }
+        assertEquals(1, vm.state.value.detail!!.reviewSubmitOverrides.size)
+        vm.refreshSelected()
+        awaitUntil("refresh finished") {
+            val d = vm.state.value.detail
+            d?.selectionRefreshing == false && !d.pullContextLoading && !d.reviewsLoading
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf(1L, 900L), d.pullReviews.map { it.id })
+        assertTrue(d.reviewSubmitOverrides.isEmpty())
+        assertNull(d.writeError)
+    }
+
+    @Test
+    fun reloadReviewsAfterSubmitPrunesOverrideAndUsesServerBody() = runTest(mainDispatcher.scheduler) {
+        val (vm, _) = createVm(singleAccountVault())
+        awaitUntil("alice signed in") { vm.state.value.account?.login == "alice" && !vm.state.value.loading }
+        var posted = false
+        handlers["/repos/demo/sample/pulls"] = {
+            json("""[{"id":100,"number":7,"title":"Fix bug","state":"open","html_url":"https://github.com/demo/sample/pull/7","pull_request":{}}]""")
+        }
+        handlers["/repos/demo/sample/pulls/7/reviews"] = { request ->
+            if (request.method == "POST") {
+                posted = true
+                json("""{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM","submitted_at":"2027-01-02T10:00:00Z"}""")
+            } else {
+                val items = if (posted) {
+                    """[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"ok","submitted_at":"2027-01-01T10:00:00Z"},{"id":900,"user":{"login":"alice"},"state":"APPROVED","body":"LGTM (edited)","submitted_at":"2027-01-02T10:00:00Z"}]"""
+                } else {
+                    """[{"id":1,"user":{"login":"carol"},"state":"APPROVED","body":"ok","submitted_at":"2027-01-01T10:00:00Z"}]"""
+                }
+                json(items)
+            }
+        }
+        openSamplePull(vm)
+        vm.submitReview(7, "APPROVE", "LGTM")
+        awaitUntil("review applied") {
+            val d = vm.state.value.detail
+            d?.writeBusy == false && d.writeNotice == "Review submitted" &&
+                d.pullReviews.any { it.id == 900L && it.body == "LGTM" }
+        }
+        assertEquals(1, vm.state.value.detail!!.reviewSubmitOverrides.size)
+        vm.loadReviews(append = false)
+        awaitUntil("reviews reloaded") {
+            val d = vm.state.value.detail
+            d?.reviewsLoading == false && d.pullReviews.any { it.id == 900L && it.body == "LGTM (edited)" }
+        }
+        val d = vm.state.value.detail!!
+        assertEquals(listOf(1L, 900L), d.pullReviews.map { it.id })
+        assertEquals("LGTM (edited)", d.pullReviews.last().body)
+        assertTrue(d.reviewSubmitOverrides.isEmpty())
+        assertNull(d.writeError)
+    }
 }

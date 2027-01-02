@@ -75,8 +75,10 @@ data class DetailState(
     val reviewCommentReactionsMine: Map<Long, Set<String>> = emptyMap(),
     val reviewCommentReactionOverrides: Map<Long, Pair<Long, ReactionSummary?>> = emptyMap(),
     val reviewReplyOverrides: Map<Long, Pair<Long, PullReviewComment>> = emptyMap(),
+    val reviewSubmitOverrides: Map<Long, Pair<Long, PullReview>> = emptyMap(),
     val replyPostedCommentId: Long? = null,
     val replyPostedSeq: Long = 0L,
+    val reviewPostedSeq: Long = 0L,
     val ref: String? = null,
     val refKind: RefKind = RefKind.Branch,
     val refsOpen: Boolean = false,
@@ -580,7 +582,7 @@ class DeckViewModel(
         mutable.update { s -> s.copy(detail = s.detail?.copy(
             tab = tab,
             selectedWork = null, selectedRelease = null, selectionRefreshing = false, comments = emptyList(),
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
             pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
             reviewsLoading = false, reviewComments = emptyList(),
             reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
@@ -662,7 +664,7 @@ class DeckViewModel(
             val cur = s.detail
             if (cur == null) s else s.copy(detail = cur.copy(
                 ref = name, refKind = kind, refsOpen = false, refsError = null,
-                workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+                workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                 path = "", file = null, fileText = null, entries = emptyList(),
                 readme = null, readmeSha = null, readmePath = null, readmeLoaded = false, readmeError = null,
                 error = null, writeError = null, writeNotice = null,
@@ -680,7 +682,7 @@ class DeckViewModel(
         mutable.update { it.copy(detail = it.detail?.copy(itemState = filter,
             work = cached?.work ?: emptyList(), page = cached?.page ?: 1,
             hasNext = cached?.hasNext ?: false, selectedWork = null, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
             loading = false, error = null)) }
         if (cached == null) loadDetail()
     }
@@ -714,7 +716,7 @@ class DeckViewModel(
                 cancelPullJobs()
                 mutable.update { it.copy(detail = d.copy(selectedWork = null, selectionRefreshing = false,
                     writeBusy = false,
-                    comments = emptyList(), workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+                    comments = emptyList(), workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                     commentsLoading = false, commentsPage = 1, commentsNext = false,
                     pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
                     reviewsLoading = false, reviewComments = emptyList(),
@@ -758,7 +760,7 @@ class DeckViewModel(
                     val resumeRefs = previous.refsLoading
                     val visible = previous.copy(loading = false, starBusy = false, writeBusy = false,
                         writeError = null, writeNotice = null, commentsLoading = false, refsLoading = false,
-                        workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+                        workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                         reviewCommentsLoading = false, reviewsLoading = false,
                         pullContextLoading = false, selectionRefreshing = false,
                         error = null)
@@ -782,7 +784,7 @@ class DeckViewModel(
         cancelPullJobs()
         val isPull = item.pullRequest != null || state.value.detail?.tab == DetailTab.Pulls
         mutable.update { it.copy(detail = it.detail?.copy(selectedWork = item, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
             comments = emptyList(), commentsPage = 1, commentsNext = false, commentsLoading = false,
             pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
             reviewsLoading = false, reviewComments = emptyList(),
@@ -797,7 +799,7 @@ class DeckViewModel(
         selectionJob?.cancel()
         mutable.update { it.copy(detail = it.detail?.copy(selectedRelease = release,
             selectionRefreshing = false, linkEntry = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap())) }
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L)) }
     }
 
     /**
@@ -845,7 +847,7 @@ class DeckViewModel(
                                 val updated = fresh.copy(pullRequest = cur.selectedWork.pullRequest)
                                 s.copy(detail = cur.copy(
                                     selectedWork = updated,
-                                    workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+                                    workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                                     work = cur.work.map {
                                         if (it.number == number) it.copy(
                                             title = updated.title,
@@ -1212,6 +1214,21 @@ class DeckViewModel(
         return (reconciled + appended) to active
     }
 
+    private fun applyReviewOverrides(
+        items: List<PullReview>,
+        overrides: Map<Long, Pair<Long, PullReview>>,
+        fetchGeneration: Long,
+    ): Pair<List<PullReview>, Map<Long, Pair<Long, PullReview>>> {
+        val active = overrides.filterValues { it.first > fetchGeneration }
+        val reconciled = items.map { item -> active[item.id]?.second ?: item }
+        val presentIds = reconciled.mapTo(HashSet()) { it.id }
+        val appended = active.entries
+            .filter { it.key !in presentIds }
+            .sortedBy { it.key }
+            .map { it.value.second }
+        return (reconciled + appended) to active
+    }
+
     /** Loads PR metadata, reviews, inline review comments and the first timeline page independently. */
     private fun loadPullContext(
         work: WorkItem,
@@ -1235,7 +1252,7 @@ class DeckViewModel(
                     pullContextLoading = true, pullContextError = null,
                     pullInfo = null, pullReviews = emptyList(), reviewsPage = 1, reviewsNext = false,
                     reviewsLoading = false, reviewComments = emptyList(),
-                    reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+                    reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
                     reviewCommentsPage = 1, reviewCommentsNext = false, reviewCommentsLoading = false,
                     timeline = emptyList(),
                 )) else s
@@ -1276,13 +1293,17 @@ class DeckViewModel(
                                 applyReviewCommentReactionOverrides(withReplies, cur.reviewCommentReactionOverrides, genAtStart)
                             Triple(withReactions, remainingReactions, remainingReplies)
                         }
+                        val reconciledReviews = freshReviews?.let {
+                            applyReviewOverrides(it.items, cur.reviewSubmitOverrides, genAtStart)
+                        } ?: applyReviewOverrides(cur.pullReviews, cur.reviewSubmitOverrides, genAtStart)
                         s.copy(detail = cur.copy(
                         selectedWork = updatedSelected,
                         work = if (freshDetail == null) cur.work else cur.work.map {
                             if (it.number == number) it.copy(reactions = freshDetail.reactions ?: it.reactions) else it
                         },
                         pullInfo = freshInfo ?: if (keepExisting) cur.pullInfo else null,
-                        pullReviews = freshReviews?.items ?: if (keepExisting) cur.pullReviews else emptyList(),
+                        pullReviews = reconciledReviews.first,
+                        reviewSubmitOverrides = reconciledReviews.second,
                         reviewsPage = if (freshReviews != null) 1 else if (keepExisting) cur.reviewsPage else 1,
                         reviewsNext = if (freshReviews != null) freshReviews.hasNext else if (keepExisting) cur.reviewsNext else false,
                         reviewsLoading = false,
@@ -1350,6 +1371,7 @@ class DeckViewModel(
         val repoId = d.repo.id
         val number = work.number
         val page = if (append) d.reviewsPage + 1 else 1
+        val genAtStart = writeGeneration
         reviewsPageJob?.cancel()
         mutable.update { s ->
             val cur = s.detail
@@ -1362,13 +1384,19 @@ class DeckViewModel(
                 val r = api.pullReviews(d.repo, number, auth, page)
                 if (epoch == sessionEpoch) mutable.update { s ->
                     val cur = s.detail
-                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) s.copy(detail = cur.copy(
-                        pullReviews = ((if (append) cur.pullReviews else emptyList()) + r.items)
-                            .distinctBy(PullReview::id),
-                        reviewsLoading = false,
-                        reviewsPage = page,
-                        reviewsNext = r.hasNext,
-                    )) else s
+                    if (cur?.repo?.id == repoId && cur.selectedWork?.number == number) {
+                        val combined = ((if (append) cur.pullReviews else emptyList()) + r.items)
+                            .distinctBy(PullReview::id)
+                        val (reconciled, remainingOverrides) =
+                            applyReviewOverrides(combined, cur.reviewSubmitOverrides, genAtStart)
+                        s.copy(detail = cur.copy(
+                            pullReviews = reconciled,
+                            reviewsLoading = false,
+                            reviewsPage = page,
+                            reviewsNext = r.hasNext,
+                            reviewSubmitOverrides = remainingOverrides,
+                        ))
+                    } else s
                 }
             } catch (e: CancellationException) {
                 if (epoch == sessionEpoch && coroutineContext[Job] === reviewsPageJob) {
@@ -1498,6 +1526,30 @@ class DeckViewModel(
                         (reply.id to (confirmedGen to reply)),
                     replyPostedCommentId = commentId,
                     replyPostedSeq = confirmedGen,
+                )) else s
+            }
+        }
+    }
+
+    fun submitReview(number: Int, event: String, body: String) {
+        if (number <= 0 || !validReviewEvent(event)) return
+        if (event != "APPROVE" && body.isBlank()) return
+        if (body.length > 65536) return
+        val gen = detailGeneration
+        launchWrite("Review submitted") { repo, auth ->
+            val review = api.submitPullReview(repo, number, auth, event, body)
+            writeGeneration++
+            val confirmedGen = writeGeneration
+            mutable.update { s ->
+                val cur = s.detail
+                if (gen == detailGeneration && cur?.repo?.id == repo.id &&
+                    cur.selectedWork?.number == number) s.copy(detail = cur.copy(
+                    pullReviews = if (cur.pullReviews.any { it.id == review.id })
+                        cur.pullReviews.map { if (it.id == review.id) review else it }
+                    else cur.pullReviews + review,
+                    reviewSubmitOverrides = cur.reviewSubmitOverrides +
+                        (review.id to (confirmedGen to review)),
+                    reviewPostedSeq = confirmedGen,
                 )) else s
             }
         }
@@ -1916,7 +1968,7 @@ class DeckViewModel(
     // Transient flags are kept here so the restore path can tell which reads to resume; it clears them.
     private fun snapshot(d: DetailState): DetailState =
         d.copy(writeError = null, writeNotice = null, error = null, selectionRefreshing = false,
-            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(),
+            workReactionsMine = emptySet(), commentReactionsMine = emptyMap(), reviewCommentReactionsMine = emptyMap(), reviewCommentReactionOverrides = emptyMap(), reviewReplyOverrides = emptyMap(), reviewSubmitOverrides = emptyMap(), reviewPostedSeq = 0L,
             replyPostedCommentId = null, replyPostedSeq = 0L)
 
     private fun switchDetail(newDetail: DetailState) {
